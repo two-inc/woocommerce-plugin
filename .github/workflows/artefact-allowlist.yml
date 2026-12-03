@@ -1,0 +1,47 @@
+name: Artefact allowlist
+
+# Builds the release zip the way deploy.yaml does (the 10up action rsyncs the
+# workspace minus .distignore into a tillit-payment-gateway/ directory and
+# zips it) and fails when the zip holds a top-level entry that
+# .release-allowlist does not name (TWO-27519).
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  artefact-allowlist:
+    name: artefact-allowlist
+    runs-on: ${{ vars.RUNNER_STANDARD }}
+    timeout-minutes: 10
+    env:
+      slug: tillit-payment-gateway
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install rsync and zip if missing
+        run: |
+          command -v rsync >/dev/null && command -v zip >/dev/null && exit 0
+          sudo apt-get update && sudo apt-get install -y rsync zip
+
+      # Same as the "Stamp deployed commit" step in deploy.yaml.
+      - name: Stamp deployed commit
+        env:
+          SHA: ${{ github.sha }}
+        run: echo "${SHA:0:7}" > "$GITHUB_WORKSPACE/.two-deployed-commit"
+
+      - name: Build the release zip
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pkg/$slug"
+          rsync -rc --exclude-from="$GITHUB_WORKSPACE/.distignore" "$GITHUB_WORKSPACE/" "$RUNNER_TEMP/pkg/$slug/" --delete --delete-excluded
+          cd "$RUNNER_TEMP/pkg"
+          zip -qr "$RUNNER_TEMP/$slug.zip" "$slug"
+
+      - uses: two-inc/actions-public/artefact-allowlist@main
+        with:
+          artefact: ${{ runner.temp }}/${{ env.slug }}.zip
