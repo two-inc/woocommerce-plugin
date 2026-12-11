@@ -355,12 +355,14 @@ let twoincCompanyCapture = {
    * match after some other code path replaced the number behind it, which is
    * exactly the silent-stale-number case this exists to catch.
    *
-   * The name is compared on its letters and digits alone. The Blocks cart
-   * store hands a name back typeset: curly quotes and apostrophes, en and em
-   * dashes, an ellipsis, "4x4" as "4×4", whitespace collapsed. That is the
-   * same company (TWO-27630). The store also strips anything shaped like an
-   * HTML tag, which this cannot fold back, so a name holding one is released
-   * on its first round trip.
+   * The name is compared without the marks the Blocks cart store typesets:
+   * it hands a name back with curly quotes and apostrophes, en and em dashes,
+   * an ellipsis, "4x4" as "4×4" and "(tm)" as a symbol. Quotes, dashes, dots,
+   * brackets and the General Punctuation block are dropped and whitespace is
+   * collapsed, so that is the same company (TWO-27630), while "Blue Sky"
+   * and "Bluesky", or "A+B" and "AB", stay two. The store also strips
+   * anything shaped like an HTML tag, which this cannot fold back, so a name
+   * holding one is released on its first round trip.
    *
    * @param {*} companyName
    * @param {*} companyId
@@ -372,9 +374,9 @@ let twoincCompanyCapture = {
       .normalize("NFKC")
       .toLowerCase()
       .replace(/\u00d7/g, "x")
-      // Whitespace, ASCII punctuation, Latin-1 punctuation and symbols, and
-      // the General Punctuation block.
-      .replace(/[\s\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e\u00a1-\u00bf\u2010-\u206f]+/g, "");
+      .replace(/['"`.()\u200b-\u206f-]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
     return name + "|" + twoincUtilHelper.blankToEmpty(companyId);
   },
 
@@ -517,9 +519,10 @@ let twoincCompanyCapture = {
    * get this inline, above, with the RAW value it was actually passed;
    * everyone else reads it back off the DOM.
    *
-   * It first releases any number its name has left (TWO-27630). That release
-   * writes through `write()`, which re-enters this function once per role
-   * released; each re-entry finds that role's number empty, so it ends there.
+   * It first releases any number its name has left (TWO-27630). A release
+   * writes through `write()`, which can re-enter this function and release
+   * the other role from there. Every release empties a number, so the
+   * re-entry ends once no role has one left to release.
    */
   syncOrderCompany: function () {
     twoincCompanyCapture.releaseNumbersNamesLeft();

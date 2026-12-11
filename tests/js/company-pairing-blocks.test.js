@@ -261,6 +261,30 @@ describe("TWO-27630: a Blocks company name never leaves with another company's n
     },
     {
       role: "billing",
+      captured: "Alpha (tm) Ltd",
+      change: "receiveCart",
+      company: "Alpha \u2122 Ltd",
+      numberAfter: NUMBER,
+      description: "the store's typeset trade mark sign is the same company"
+    },
+    {
+      role: "billing",
+      captured: "Blue Sky AS",
+      change: "edit",
+      company: "Bluesky AS",
+      numberAfter: "",
+      description: "a name that differs only in its spacing is another company"
+    },
+    {
+      role: "billing",
+      captured: "A+B AS",
+      change: "edit",
+      company: "AB AS",
+      numberAfter: "",
+      description: "a name that differs only in a symbol the store leaves alone is another company"
+    },
+    {
+      role: "billing",
       capture: "raw",
       change: "edit",
       company: OTHER,
