@@ -384,9 +384,10 @@ let twoincCompanyCapture = {
   /**
    * Whether this name and number may go out together: no tag on `role`'s name
    * field says otherwise. Only a tag recording THIS number under another name
-   * means the name moved under its number. An untagged pair, or one whose
-   * number the tag does not record, was put back whole by a restore or a
-   * host's re-render, and is trusted until adopted.
+   * proves the name moved under its number (TWO-27630), so only that refuses.
+   * Every capture is tagged by `write()`, so an untagged pair, or one whose
+   * number the tag does not record, carries no evidence either way and is
+   * left to go out as it stands.
    */
   isPairedWith: function (role, companyName, companyId) {
     const tag = twoincCompanyCapture.nameField(role).attr(twoincCompanyCapture.PAIRING_ATTR);
