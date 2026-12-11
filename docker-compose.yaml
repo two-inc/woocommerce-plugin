@@ -137,6 +137,8 @@ services:
       - wordpress_data:/var/www/html
       - .:/opt/tillit-payment-gateway
       - .:/var/www/html/wp-content/plugins/tillit-payment-gateway
+      # Raises wp-cli's memory_limit above PHP's 128M default (TWO-27631).
+      - ./docker/wpcli-php.ini:/usr/local/etc/php/conf.d/zz-wpcli.ini:ro
     depends_on:
       mariadb:
         condition: service_healthy
