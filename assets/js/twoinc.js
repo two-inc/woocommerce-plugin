@@ -355,13 +355,17 @@ let twoincCompanyCapture = {
    * match after some other code path replaced the number behind it, which is
    * exactly the silent-stale-number case this exists to catch.
    *
+   * Runs of whitespace in the name count as one space: the Blocks cart store
+   * hands a name back cleaned up that way, and that is the same company
+   * (TWO-27630).
+   *
    * @param {*} companyName
    * @param {*} companyId
    * @returns {string}
    */
   pairingTag: function (companyName, companyId) {
     return (
-      twoincUtilHelper.blankToEmpty(companyName).toLowerCase() +
+      twoincUtilHelper.blankToEmpty(companyName).replace(/\s+/g, " ").toLowerCase() +
       "|" +
       twoincUtilHelper.blankToEmpty(companyId)
     );
@@ -507,6 +511,9 @@ let twoincCompanyCapture = {
    * everyone else reads it back off the DOM.
    */
   syncOrderCompany: function () {
+    // First, so nothing below reads a number the name beside it has moved
+    // away from (TWO-27630).
+    twoincCompanyCapture.dropUnpairedNumbers();
     const instance = Twoinc.getInstance();
     const invoice = twoincAddressRoles.invoice();
     // Read the DOM, not the cached `hasCapture()` truth from before this call:
@@ -888,15 +895,30 @@ let twoincCompanyCapture = {
     const expected = twoincCompanyCapture.pairingTag($name.val(), number);
     if ($name.attr(twoincCompanyCapture.PAIRING_ATTR) === expected) return false;
 
-    twoincCompanyCapture.write($name.val(), "", { role: role });
+    twoincCompanyCapture.releaseNumber(role);
 
-    // `write()` above already recomputed `customerCompany` (billing-first,
+    // `write()` already recomputed `customerCompany` (billing-first,
     // shipping-fallback), so a retype on EITHER role can change what the
     // order intent sees — re-check it regardless of which role this is.
     Twoinc.getInstance().getApproval();
+    return true;
+  },
 
-    // The retyped role's own surfaces — its address provenance and its own
-    // number label.
+  /**
+   * Take a role's number off the form, keeping the name, and redraw what
+   * depended on it. With a name and no number beside it, the checkout asks
+   * for a company search again.
+   *
+   * Deliberately does NOT wipe the address fields; see `guardCompanyRetype()`.
+   *
+   * @param {string} [role]
+   * @returns {void}
+   */
+  releaseNumber: function (role) {
+    twoincCompanyCapture.write(twoincCompanyCapture.nameField(role).val(), "", { role: role });
+
+    // The role's own surfaces — its address provenance and its own number
+    // label.
     Twoinc.getInstance().addressStateFor(role).registryApplied = false;
 
     // `#company_id` visibility depends on the value just cleared
@@ -904,7 +926,39 @@ let twoincCompanyCapture = {
     twoincDomHelper.clearIntentVerdicts();
     twoincDomHelper.toggleBusinessFields();
     twoincCompanyCapture.controllerFor(role).renderCompanySummary();
-    return true;
+  },
+
+  /**
+   * Has the name moved away from a number `write()` captured, with no buyer
+   * event on the name field? The Blocks skin copies the cart store's company
+   * into the name carrier with a bare assignment, so the retype guard never
+   * sees a name the buyer retyped there (TWO-27630).
+   *
+   * Only where the number is still the one the tag was written for. A pair
+   * whose number moved too was put back whole by a re-render, which
+   * `onUpdatedCheckout()` keeps (TWO-25333); an untagged number is a restore
+   * the capture has not adopted yet.
+   *
+   * @param {string} [role]
+   * @returns {boolean}
+   */
+  nameLeftNumber: function (role) {
+    const number = twoincUtilHelper.blankToEmpty(twoincCompanyCapture.numberField(role).val());
+    if (!number) return false;
+    const $name = twoincCompanyCapture.nameField(role);
+    const tag = twoincUtilHelper.blankToEmpty($name.attr(twoincCompanyCapture.PAIRING_ATTR));
+    if (!tag.endsWith("|" + number)) return false;
+    return tag !== twoincCompanyCapture.pairingTag($name.val(), number);
+  },
+
+  /**
+   * Release every role's number its name has left: the one check each
+   * re-derivation of the order company runs first, via `syncOrderCompany()`.
+   */
+  dropUnpairedNumbers: function () {
+    [twoincAddressRoles.invoice(), twoincAddressRoles.delivery()].forEach(function (role) {
+      if (twoincCompanyCapture.nameLeftNumber(role)) twoincCompanyCapture.releaseNumber(role);
+    });
   }
 };
 
