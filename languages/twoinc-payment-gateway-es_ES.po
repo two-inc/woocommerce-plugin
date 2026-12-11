@@ -1944,7 +1944,7 @@ msgstr "Las líneas del pedido no suman el total del pedido."
 #: class/WC_Twoinc_Helper.php:2726
 #, php-format
 msgid "The %1$s request was not sent to %2$s: the twoinc_order_postprocessing filter failed (%3$s)."
-msgstr ""
+msgstr "La solicitud %1$s no se envió a %2$s: el filtro twoinc_order_postprocessing ha fallado (%3$s)."
 
 #. translators: %s: shipping method name
 #: class/WC_Twoinc_Helper.php:3483

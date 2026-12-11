@@ -1945,7 +1945,7 @@ msgstr "Orderraderna summerar inte till orderns totalbelopp."
 #: class/WC_Twoinc_Helper.php:2726
 #, php-format
 msgid "The %1$s request was not sent to %2$s: the twoinc_order_postprocessing filter failed (%3$s)."
-msgstr ""
+msgstr "%1$s-begäran skickades inte till %2$s: filtret twoinc_order_postprocessing misslyckades (%3$s)."
 
 #. translators: %s: shipping method name
 #: class/WC_Twoinc_Helper.php:3483
