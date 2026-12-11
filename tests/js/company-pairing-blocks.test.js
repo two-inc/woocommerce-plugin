@@ -50,6 +50,8 @@ const CONTROLLER_GLOBALS = [
 const A = { name: "Houtbewerking Friesland", number: "84299592" };
 const B = { name: "HK Interieur & Design B.V.", number: "81985118" };
 const COUNTRY = "NL";
+/** An internally minted sole-trader number. */
+const SOLE_TRADER_NUMBER = "TWO:ST1";
 
 /** Blocks' own company rows. With billing the same as shipping, only shipping's renders. */
 function buildBlocksCheckout(sameAsBilling) {
@@ -151,19 +153,21 @@ function installBlocksStore(country, sameAsBilling) {
     setSameAsBilling(value) {
       state.sameAsBilling = value;
     },
-    /** What Place order posts: the tile's `onPaymentSetup` answer. */
-    placeOrderPayload() {
-      let handler = null;
+    /** Render the tile once, as React mounts it, running its effects. */
+    mountTile() {
       registered[0].content.type({
         eventRegistration: {
           onPaymentSetup(fn) {
-            handler = fn;
+            state.paymentSetup = fn;
             return () => {};
           }
         },
         emitResponse: { responseTypes: { SUCCESS: "success", ERROR: "error" } }
       });
-      return handler().meta.paymentMethodData;
+    },
+    /** What Place order posts: the tile's `onPaymentSetup` answer. */
+    placeOrderPayload() {
+      return state.paymentSetup().meta.paymentMethodData;
     },
     /** A server answer, such as the one a shipping method change brings: new totals, addresses replaced. */
     receiveCart(storeKey, change) {
@@ -244,6 +248,8 @@ describe("TWO-27630: a Blocks pick keeps its own number", () => {
     // The first store answer paints the shadow fields, the billing country among them.
     store.edit("shippingAddress", {});
     await settle();
+    store.mountTile();
+    await settle();
   }
 
   /** The buyer's pick on the visible (delivery) search, through the control's own handler. */
@@ -303,20 +309,22 @@ describe("TWO-27630: a Blocks pick keeps its own number", () => {
       { name: picked.name, number: picked.number },
       description
     ]);
-    // The invoice carriers hold the pick too, so nothing older is left to pair with.
-    expect([ctx.capture.numberField("billing").val(), description]).toEqual([
-      picked.number,
+    // Place order sends the pick too, billing first, with nothing older beside it.
+    const payload = store.placeOrderPayload();
+    expect([[payload.billing_company, payload.company_id], description]).toEqual([
+      [picked.name, picked.number],
       description
     ]);
+    expectPathsAgree(ctx, store, description);
   });
 
-  test("a delivery clear on Blocks clears the invoice carriers too", async () => {
+  test("a delivery clear on Blocks sends no number on either path", async () => {
     await loadPage(A, true);
     await pick(B);
     ctx.capture.write("Typed Name BV", "", { role: "shipping" });
     await settle();
-    expect(ctx.capture.numberField("billing").val()).toBe("");
-    expect(orderCompany(ctx).number).toBe("");
+    const description = "a delivery clear";
+    expect(expectPathsAgree(ctx, store, description).number).toBe("");
   });
 
   // The safety net alone: the invoice carriers are set up as the unfixed pick
@@ -506,11 +514,28 @@ describe("TWO-27630: a Blocks pick keeps its own number", () => {
       delivery.organization_number,
       description
     ]);
-    expect([ctx.capture.numberField("billing").val(), description]).not.toEqual([
-      A.number,
+    const placed = expectPathsAgree(ctx, store, description);
+    expect([placed.number, description]).not.toEqual([A.number, description]);
+  });
+
+  test("a sole trader adopted on the ticked delivery role leaves no mismatched pair", async () => {
+    await loadPage(A, true);
+    await pick(B);
+    const soleTrader = ctx.capture.controllerFor("shipping").soleTrader;
+    soleTrader.setMode("sole_trader");
+    soleTrader.setCompany(SOLE_TRADER_NUMBER, "Jan de Vries");
+    await settle();
+
+    const description = "sole trader on the delivery role";
+    const payload = store.placeOrderPayload();
+    expect([[payload.billing_company, payload.company_id], description]).toEqual([
+      ["Jan de Vries", SOLE_TRADER_NUMBER],
       description
     ]);
-    expectPathsAgree(ctx, store, description);
+    expect(expectPathsAgree(ctx, store, description)).toEqual({
+      name: "Jan de Vries",
+      number: SOLE_TRADER_NUMBER
+    });
   });
 });
 

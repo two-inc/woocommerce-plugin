@@ -381,12 +381,17 @@ let twoincCompanyCapture = {
     );
   },
 
-  /** Whether `role`'s name field carries the tag for this name and number. */
+  /**
+   * Whether this name and number may go out together: no tag on `role`'s name
+   * field says otherwise. Only a tag recording THIS number under another name
+   * means the name moved under its number. An untagged pair, or one whose
+   * number the tag does not record, was put back whole by a restore or a
+   * host's re-render, and is trusted until adopted.
+   */
   isPairedWith: function (role, companyName, companyId) {
-    return (
-      twoincCompanyCapture.nameField(role).attr(twoincCompanyCapture.PAIRING_ATTR) ===
-      twoincCompanyCapture.pairingTag(companyName, companyId)
-    );
+    const tag = twoincCompanyCapture.nameField(role).attr(twoincCompanyCapture.PAIRING_ATTR);
+    if (!tag || tag === twoincCompanyCapture.pairingTag(companyName, companyId)) return true;
+    return tag.slice(tag.lastIndexOf("|") + 1) !== twoincUtilHelper.blankToEmpty(companyId);
   },
 
   /**
