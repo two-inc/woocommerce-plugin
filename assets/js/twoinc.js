@@ -515,7 +515,7 @@ let twoincCompanyCapture = {
     if (twoincCompanyCapture.invoiceHoldsCompany()) return false;
     return (
       twoincCompanyCapture.deliveryFormExistsAndInPlay() &&
-      twoincCompanyCapture.hasCapture(twoincAddressRoles.delivery())
+      twoincCompanyCapture.hasPairedCapture(twoincAddressRoles.delivery())
     );
   },
 
@@ -558,44 +558,22 @@ let twoincCompanyCapture = {
     // country is read off the field, not the pin `write()` records, so a
     // country the buyer changed after capturing without re-searching is
     // reflected here rather than replayed from an earlier moment.
-    if (twoincCompanyCapture.hasCapture(invoice)) {
-      const name = twoincUtilHelper.blankToEmpty(twoincCompanyCapture.nameField(invoice).val());
-      let number = twoincUtilHelper.blankToEmpty(twoincCompanyCapture.numberField(invoice).val());
-      let country = twoincAddressRoles.country(invoice);
-      // The number goes out only while the name is still the one it was
-      // captured with (TWO-27630): Blocks can move the name under it with a
-      // bare assignment. Where the delivery address is the invoice one, a
-      // delivery capture of that same name supplies the number instead.
-      if (!twoincCompanyCapture.isPairedWith(invoice, name, number)) {
-        const delivery = twoincAddressRoles.delivery();
-        const deliveryNumber = twoincUtilHelper.blankToEmpty(
-          twoincCompanyCapture.numberField(delivery).val()
-        );
-        const fromDelivery =
-          twoincAddressRoles.deliveryIsInvoice() &&
-          deliveryNumber !== "" &&
-          twoincCompanyCapture.isPairedWith(delivery, name, deliveryNumber);
-        number = fromDelivery ? deliveryNumber : "";
-        if (fromDelivery) country = twoincAddressRoles.country(delivery);
-      }
-      instance.customerCompany.company_name = name;
-      instance.customerCompany.organization_number = number;
-      instance.customerCompany.country_prefix = country;
-      return;
-    }
-    if (!twoincCompanyCapture.deliveryIsOrderCompanySource()) {
+    // Through `sendablePair()`, as the place-order payload is, so the two never
+    // send different pairs (TWO-27630).
+    const source = twoincCompanyCapture.hasPairedCapture(invoice)
+      ? invoice
+      : twoincCompanyCapture.deliveryIsOrderCompanySource()
+        ? twoincAddressRoles.delivery()
+        : null;
+    if (!source) {
       instance.customerCompany.company_name = "";
       instance.customerCompany.organization_number = "";
       return;
     }
-    const delivery = twoincAddressRoles.delivery();
-    instance.customerCompany.company_name = twoincUtilHelper.blankToEmpty(
-      twoincCompanyCapture.nameField(delivery).val()
-    );
-    instance.customerCompany.organization_number = twoincUtilHelper.blankToEmpty(
-      twoincCompanyCapture.numberField(delivery).val()
-    );
-    instance.customerCompany.country_prefix = twoincAddressRoles.country(delivery);
+    const pair = twoincCompanyCapture.sendablePair(source);
+    instance.customerCompany.company_name = pair.company_name;
+    instance.customerCompany.organization_number = pair.organization_number;
+    instance.customerCompany.country_prefix = twoincAddressRoles.country(source);
   },
 
   /**
@@ -610,8 +588,32 @@ let twoincCompanyCapture = {
   invoiceHoldsCompany: function () {
     const invoice = twoincAddressRoles.invoice();
     return (
-      twoincCompanyCapture.hasCapture(invoice) || twoincCompanyCapture.modeFor(invoice) === "manual"
+      twoincCompanyCapture.hasPairedCapture(invoice) ||
+      twoincCompanyCapture.modeFor(invoice) === "manual"
     );
+  },
+
+  /**
+   * A role's capture as it may be sent: the name, and the number only while
+   * the name is still the one it was captured with (TWO-27630). Blocks can
+   * move a name under its number with a bare assignment. The order intent and
+   * the place-order payload both read through here, so they send one pair.
+   *
+   * @returns {{company_name: string, organization_number: string}}
+   */
+  sendablePair: function (role) {
+    const name = twoincUtilHelper.blankToEmpty(twoincCompanyCapture.nameField(role).val());
+    const number = twoincUtilHelper.blankToEmpty(twoincCompanyCapture.numberField(role).val());
+    return {
+      company_name: name,
+      organization_number:
+        number && twoincCompanyCapture.isPairedWith(role, name, number) ? number : ""
+    };
+  },
+
+  /** Whether a role holds a capture it may send: a number still paired with its name. */
+  hasPairedCapture: function (role) {
+    return twoincCompanyCapture.sendablePair(role).organization_number !== "";
   },
 
   /**
@@ -2279,12 +2281,7 @@ class TwoCompanySearch {
    * the capture pair's own fields, written by every capture mode.
    */
   readCapturedCompany() {
-    return {
-      company_name: twoincUtilHelper.blankToEmpty(twoincCompanyCapture.nameField(this.role).val()),
-      organization_number: twoincUtilHelper.blankToEmpty(
-        twoincCompanyCapture.numberField(this.role).val()
-      )
-    };
+    return twoincCompanyCapture.sendablePair(this.role);
   }
 
   // ------------------------------------------------------------ manual entry
@@ -7548,7 +7545,7 @@ class Twoinc {
     // says nothing about a shipping-sourced pair. Only act when billing is
     // actually the source; a billing country move with billing uncaptured
     // must not clear a valid shipping fallback out from under the buyer.
-    if (!twoincCompanyCapture.hasCapture(twoincAddressRoles.invoice())) return;
+    if (!twoincCompanyCapture.hasPairedCapture(twoincAddressRoles.invoice())) return;
 
     const capturedCountry = twoincUtilHelper.blankToEmpty(company.country_prefix).toUpperCase();
     // `!country` is unreachable from the only caller today: `countryDidChange`

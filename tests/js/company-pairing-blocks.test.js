@@ -43,6 +43,7 @@ const CONTROLLER_GLOBALS = [
   "twoincCompanyCapture",
   "twoincAddressRoles",
   "twoincDomHelper",
+  "twoincTermsConsent",
   "Twoinc"
 ];
 
@@ -85,7 +86,9 @@ function blankAddress(country) {
  */
 function installBlocksStore(country, sameAsBilling) {
   const subscribers = [];
+  const registered = [];
   const state = {
+    sameAsBilling: sameAsBilling,
     billingAddress: blankAddress(country),
     shippingAddress: blankAddress(country),
     totals: { total_price: "38600", total_tax: "0", currency_minor_unit: 2 }
@@ -97,14 +100,19 @@ function installBlocksStore(country, sameAsBilling) {
   };
 
   window.wc = {
-    wcBlocksRegistry: { registerPaymentMethod() {} },
+    wcBlocksRegistry: {
+      registerPaymentMethod(config) {
+        registered.push(config);
+      }
+    },
     wcSettings: {
       getSetting: (key) => (key === "woocommerce-gateway-tillit_data" ? METHOD_DATA : null)
     },
     blocksCheckout: { extensionCartUpdate: () => Promise.resolve() }
   };
   window.wp = {
-    element: { createElement: () => null, useEffect: () => {} },
+    // Effects run on render, so the tile's `onPaymentSetup` registers when it is called.
+    element: { createElement: (type, props) => ({ type, props }), useEffect: (fn) => fn() },
     // Identity, so a store value that arrives entity-encoded reaches the field as it is.
     htmlEntities: { decodeEntities: (value) => value },
     data: {
@@ -112,7 +120,7 @@ function installBlocksStore(country, sameAsBilling) {
         store === "wc/store/payment"
           ? { getActivePaymentMethod: () => null }
           : store === "wc/store/checkout"
-            ? { getUseShippingAsBilling: () => sameAsBilling }
+            ? { getUseShippingAsBilling: () => state.sameAsBilling }
             : {
                 getCartData: () => ({}),
                 getCustomerData: () => ({
@@ -139,6 +147,24 @@ function installBlocksStore(country, sameAsBilling) {
     edit(storeKey, change) {
       setter(storeKey)(change);
     },
+    /** The buyer ticks or unticks "Use same address for billing". */
+    setSameAsBilling(value) {
+      state.sameAsBilling = value;
+    },
+    /** What Place order posts: the tile's `onPaymentSetup` answer. */
+    placeOrderPayload() {
+      let handler = null;
+      registered[0].content.type({
+        eventRegistration: {
+          onPaymentSetup(fn) {
+            handler = fn;
+            return () => {};
+          }
+        },
+        emitResponse: { responseTypes: { SUCCESS: "success", ERROR: "error" } }
+      });
+      return handler().meta.paymentMethodData;
+    },
     /** A server answer, such as the one a shipping method change brings: new totals, addresses replaced. */
     receiveCart(storeKey, change) {
       state.totals = Object.assign({}, state.totals, { total_price: "41100" });
@@ -156,6 +182,7 @@ function publishController(ctx) {
   window.twoincAddressRoles = ctx.roles;
   window.twoincDomHelper = ctx.dom;
   window.Twoinc = ctx.Twoinc;
+  window.twoincTermsConsent = ctx.termsConsent;
 }
 
 /** The skin's pushes and saves run on a microtask. */
@@ -170,19 +197,44 @@ function orderCompany(ctx) {
   return { name: company.company_name, number: company.organization_number };
 }
 
+/** The pair `process_payment()` builds from a payload: billing first, shipping as the fallback. */
+function placedCompany(payload) {
+  if (payload.company_id) {
+    return { name: payload.company_name || payload.billing_company, number: payload.company_id };
+  }
+  if (payload.company_manual_entry !== "1" && payload.shipping_company_id) {
+    return { name: payload.shipping_company, number: payload.shipping_company_id };
+  }
+  return { name: payload.billing_company || "", number: "" };
+}
+
+/** The order intent and Place order send the same number, and the same name beside it. */
+function expectPathsAgree(ctx, store, description) {
+  const intent = orderCompany(ctx);
+  const placed = placedCompany(store.placeOrderPayload());
+  expect([intent.number, description]).toEqual([placed.number, description]);
+  if (placed.number) expect([intent.name, description]).toEqual([placed.name, description]);
+  return placed;
+}
+
 describe("TWO-27630: a Blocks pick keeps its own number", () => {
   let ctx;
   let ajax;
   let store;
 
   /** Load the page the way a reload does, with `remembered` as the session's company. */
-  async function loadPage(remembered, sameAsBilling) {
-    ctx = harness.loadTwoinc({
-      enable_address_lookup: "no",
-      billing_company: remembered ? remembered.name : "",
-      company_id: remembered ? remembered.number : "",
-      company_country: remembered ? COUNTRY : ""
-    });
+  async function loadPage(remembered, sameAsBilling, settings) {
+    ctx = harness.loadTwoinc(
+      Object.assign(
+        {
+          enable_address_lookup: "no",
+          billing_company: remembered ? remembered.name : "",
+          company_id: remembered ? remembered.number : "",
+          company_country: remembered ? COUNTRY : ""
+        },
+        settings
+      )
+    );
     buildBlocksCheckout(sameAsBilling);
     store = installBlocksStore(COUNTRY, sameAsBilling);
     publishController(ctx);
@@ -304,18 +356,10 @@ describe("TWO-27630: a Blocks pick keeps its own number", () => {
     },
     {
       invoice: A,
-      delivery: { name: "HK Interieur &amp; Design B.V.", number: B.number },
-      sameAsBilling: true,
-      fieldName: B.name,
-      expected: { name: B.name, number: B.number },
-      description: "the delivery pair matches across entity encoding"
-    },
-    {
-      invoice: A,
       delivery: null,
       sameAsBilling: true,
       fieldName: "Typed Company BV",
-      expected: { name: "Typed Company BV", number: "" },
+      expected: { name: "", number: "" },
       description: "a hand-typed name that was never picked goes without a number"
     },
     {
@@ -323,16 +367,16 @@ describe("TWO-27630: a Blocks pick keeps its own number", () => {
       delivery: B,
       sameAsBilling: true,
       fieldName: "Typed Company BV",
-      expected: { name: "Typed Company BV", number: "" },
-      description: "a typed name matching neither pair goes without a number"
+      expected: { name: B.name, number: B.number },
+      description: "an unpaired invoice number falls back to the delivery capture"
     },
     {
       invoice: A,
       delivery: B,
       sameAsBilling: false,
-      fieldName: B.name,
-      expected: { name: B.name, number: "" },
-      description: "a separate delivery address never lends billing its number"
+      fieldName: "Typed Company BV",
+      expected: { name: B.name, number: B.number },
+      description: "with a separate delivery address, an unpaired invoice falls back to it too"
     },
     {
       invoice: A,
@@ -357,8 +401,117 @@ describe("TWO-27630: a Blocks pick keeps its own number", () => {
       document.getElementById("billing_company").value = fieldName;
 
       expect([orderCompany(ctx), description]).toEqual([expected, description]);
+      expectPathsAgree(ctx, store, description);
     }
   );
+
+  /**
+   * The buyer types a name into one role's Blocks field, without picking.
+   * While "same address" is ticked, Blocks copies its own delivery form's
+   * change into billing.
+   */
+  async function type(storeKey, name) {
+    store.edit(storeKey, { company: name });
+    if (storeKey === "shippingAddress" && ctx.roles.deliveryIsInvoice()) {
+      store.edit("billingAddress", { company: name });
+    }
+    await settle();
+  }
+
+  // What Place order posts, beside what the order intent sends (TWO-27630).
+  test.each([
+    {
+      restored: A,
+      steps: async () => {
+        await pick(B);
+        store.setSameAsBilling(false);
+        await type("billingAddress", "Typed Company BV");
+      },
+      posted: { company_id: "", billing_company: "Typed Company BV" },
+      placed: { name: B.name, number: B.number },
+      description: "pick B, untick, type C into billing: billing posts no number"
+    },
+    {
+      restored: A,
+      steps: () => pick(B),
+      posted: { company_id: B.number, billing_company: B.name },
+      placed: { name: B.name, number: B.number },
+      description: "reload restores A, buyer picks B"
+    },
+    {
+      restored: null,
+      steps: () => type("shippingAddress", "Typed Company BV"),
+      posted: { company_id: "", shipping_company_id: "" },
+      placed: { name: "Typed Company BV", number: "" },
+      description: "a hand-typed name that was never picked"
+    },
+    {
+      restored: A,
+      steps: () => type("shippingAddress", "Typed Company BV"),
+      posted: { company_id: "", billing_company: "Typed Company BV" },
+      placed: { name: "Typed Company BV", number: "" },
+      description: "a name typed over a restored A posts no number"
+    }
+  ])("$description", async ({ restored, steps, posted, placed, description }) => {
+    await loadPage(restored, true);
+    await steps();
+
+    const payload = store.placeOrderPayload();
+    Object.keys(posted).forEach((key) => {
+      expect([key, payload[key], description]).toEqual([key, posted[key], description]);
+    });
+    expect([placedCompany(payload), description]).toEqual([placed, description]);
+    expectPathsAgree(ctx, store, description);
+  });
+
+  test("a ticked delivery pick is remembered once, as the picked pair", async () => {
+    await loadPage(A, true, { remember_company_url: "https://shop.example.test/remember" });
+    await pick(B);
+    ctx.capture.flushRemember();
+
+    const remembered = ajax.calls
+      .filter((call) => call.url === "https://shop.example.test/remember")
+      .map((call) => [call.settings.data.company_name, call.settings.data.company_id]);
+    expect(remembered).toEqual([[B.name, B.number]]);
+  });
+
+  // Any later change to the delivery capture leaves no mismatched invoice pair.
+  test.each([
+    {
+      change: async () => {
+        store.edit("shippingAddress", { country: "BE" });
+        store.edit("billingAddress", { country: "BE" });
+        await settle();
+        ctx.Twoinc.getInstance().onUpdatedCheckout();
+        await settle();
+      },
+      description: "a country change after a pick"
+    },
+    {
+      change: async () => {
+        ctx.capture.controllerFor("shipping").enterManualCompanyEntry();
+        await settle();
+      },
+      description: "manual entry on the delivery role after a pick"
+    }
+  ])("$description", async ({ change, description }) => {
+    await loadPage(A, true);
+    await pick(B);
+    await change();
+
+    const invoice = ctx.capture.controllerFor("billing").readCapturedCompany();
+    const delivery = ctx.capture.controllerFor("shipping").readCapturedCompany();
+    // The invoice carriers hold the delivery capture or nothing, never A.
+    expect([invoice.organization_number, description]).toEqual([
+      delivery.organization_number,
+      description
+    ]);
+    expect([ctx.capture.numberField("billing").val(), description]).not.toEqual([
+      A.number,
+      description
+    ]);
+    expectPathsAgree(ctx, store, description);
+  });
 });
 
 describe("TWO-27630: the classic checkout is unchanged", () => {
