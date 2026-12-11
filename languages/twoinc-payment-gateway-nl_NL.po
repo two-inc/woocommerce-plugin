@@ -1944,7 +1944,7 @@ msgstr "De orderregels tellen niet op tot het ordertotaal."
 #: class/WC_Twoinc_Helper.php:2726
 #, php-format
 msgid "The %1$s request was not sent to %2$s: the twoinc_order_postprocessing filter failed (%3$s)."
-msgstr ""
+msgstr "Het %1$s-verzoek is niet naar %2$s verzonden: het filter twoinc_order_postprocessing is mislukt (%3$s)."
 
 #. translators: %s: shipping method name
 #: class/WC_Twoinc_Helper.php:3483
