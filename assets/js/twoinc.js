@@ -357,10 +357,12 @@ let twoincCompanyCapture = {
    *
    * The name is compared without the marks the Blocks cart store typesets:
    * it hands a name back with curly quotes and apostrophes, en and em dashes,
-   * an ellipsis, "4x4" as "4×4" and "(tm)" as a symbol. Quotes, dashes, dots,
-   * brackets and the General Punctuation block are dropped and whitespace is
-   * collapsed, so that is the same company (TWO-27630), while "Blue Sky"
-   * and "Bluesky", or "A+B" and "AB", stay two. The store also strips
+   * an ellipsis, "4x4" as "4×4" and "(tm)" as a symbol, and in some shop
+   * languages guillemets for double quotes. Quotes, guillemets, dashes,
+   * brackets and the General Punctuation block are dropped (NFKC has already
+   * turned the ellipsis back into dots) and whitespace is collapsed, so that
+   * is the same company (TWO-27630), while "Blue Sky" and "Bluesky", or "A+B"
+   * and "AB", stay two. The store also strips
    * anything shaped like an HTML tag, which this cannot fold back, so a name
    * holding one is released on its first round trip.
    *
@@ -374,7 +376,7 @@ let twoincCompanyCapture = {
       .normalize("NFKC")
       .toLowerCase()
       .replace(/\u00d7/g, "x")
-      .replace(/['"`.()\u200b-\u206f-]/g, "")
+      .replace(/['"`()\u00ab\u00bb\u200b-\u206f-]/g, "")
       .replace(/\s+/g, " ")
       .trim();
     return name + "|" + twoincUtilHelper.blankToEmpty(companyId);

@@ -269,6 +269,14 @@ describe("TWO-27630: a Blocks company name never leaves with another company's n
     },
     {
       role: "billing",
+      captured: 'The "Best" Shop',
+      change: "receiveCart",
+      company: "The \u00ab\u00a0Best\u00a0\u00bb Shop",
+      numberAfter: NUMBER,
+      description: "the guillemets a store in another language typesets are the same company"
+    },
+    {
+      role: "billing",
       captured: "Blue Sky AS",
       change: "edit",
       company: "Bluesky AS",
