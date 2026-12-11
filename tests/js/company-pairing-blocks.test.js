@@ -180,90 +180,138 @@ describe("TWO-27630: a Blocks company name never leaves with another company's n
 
   const CAPTURED = "Alpha Trading Ltd";
   const NUMBER = "11111111";
+  const OTHER = "Beta Holdings B.V.";
+  const STORE_KEY = { billing: "billingAddress", shipping: "shippingAddress" };
 
+  // `change`: "edit" is the buyer's own edit reaching the store; "receiveCart"
+  // is a server answer that replaces the addresses (a shipping-rate answer on
+  // older WooCommerce, the cart-extensions answer from 9.5).
+  // `capture`: "write" captures through the one write path; "raw" sets the
+  // pair with bare assignments, as a restore not yet adopted leaves it.
+  // `numberMovedTo`: a number assigned raw before the name moves, as a
+  // re-render putting back a whole other company does.
   test.each([
     {
       role: "billing",
-      storeKey: "billingAddress",
-      captured: CAPTURED,
       change: "edit",
-      company: "Beta Holdings B.V.",
+      company: OTHER,
       numberAfter: "",
       description: "billing: a retyped name takes the number with it"
     },
     {
       role: "billing",
-      storeKey: "billingAddress",
-      captured: CAPTURED,
       change: "receiveCart",
-      company: "Beta Holdings B.V.",
+      company: OTHER,
       numberAfter: "",
       description:
         "billing: a shipping method change carrying a retyped name takes the number with it"
     },
     {
-      role: "billing",
-      storeKey: "billingAddress",
-      captured: CAPTURED,
-      change: "receiveCart",
-      company: CAPTURED,
-      numberAfter: NUMBER,
-      description: "billing: a shipping method change that leaves the name alone keeps the number"
-    },
-    {
-      role: "billing",
-      storeKey: "billingAddress",
-      captured: " Alpha  Trading Ltd ",
-      change: "receiveCart",
-      company: CAPTURED,
-      numberAfter: NUMBER,
-      description: "billing: the store's own whitespace clean-up is the same company"
-    },
-    {
-      role: "billing",
-      storeKey: "billingAddress",
-      captured: CAPTURED,
-      change: "edit",
-      company: "ALPHA TRADING LTD",
-      numberAfter: NUMBER,
-      description: "billing: a change of case alone is the same company"
-    },
-    {
       role: "shipping",
-      storeKey: "shippingAddress",
-      captured: CAPTURED,
       change: "edit",
-      company: "Beta Holdings B.V.",
+      company: OTHER,
       numberAfter: "",
       description: "shipping: a retyped name takes the number with it"
     },
     {
       role: "shipping",
-      storeKey: "shippingAddress",
-      captured: CAPTURED,
       change: "receiveCart",
-      company: "Beta Holdings B.V.",
+      company: OTHER,
       numberAfter: "",
       description:
         "shipping: a shipping method change carrying a retyped name takes the number with it"
+    },
+    {
+      role: "billing",
+      change: "receiveCart",
+      company: CAPTURED,
+      numberAfter: NUMBER,
+      description: "a shipping method change that leaves the name alone keeps the number"
+    },
+    {
+      role: "billing",
+      captured: " Alpha  Trading Ltd ",
+      change: "receiveCart",
+      company: CAPTURED,
+      numberAfter: NUMBER,
+      description: "the store's whitespace clean-up is the same company"
+    },
+    {
+      role: "billing",
+      change: "edit",
+      company: "ALPHA TRADING LTD",
+      numberAfter: NUMBER,
+      description: "a change of case alone is the same company"
+    },
+    {
+      role: "billing",
+      captured: "O'Brien Trading - North...",
+      change: "receiveCart",
+      company: "O\u2019Brien Trading \u2013 North\u2026",
+      numberAfter: NUMBER,
+      description: "the store's typeset quotes, dashes and ellipsis are the same company"
+    },
+    {
+      role: "billing",
+      captured: "4x4 Parts AS",
+      change: "receiveCart",
+      company: "4\u00d74 Parts AS",
+      numberAfter: NUMBER,
+      description: "the store's typeset multiplication sign is the same company"
+    },
+    {
+      role: "billing",
+      capture: "raw",
+      change: "edit",
+      company: OTHER,
+      numberAfter: NUMBER,
+      description: "an untagged number is a restore's to adopt, and is left alone"
+    },
+    {
+      role: "billing",
+      numberMovedTo: "22222222",
+      change: "edit",
+      company: OTHER,
+      numberAfter: "22222222",
+      description: "a whole pair put back together is left alone"
     }
-  ])("$description", async ({ role, storeKey, captured, change, company, numberAfter }) => {
-    ctx.capture.write(captured, NUMBER, { role: role, country: "GB" });
-    await settle();
-    expect(ctx.capture.numberField(role).val()).toBe(NUMBER);
-    const toggle = jest.spyOn(ctx.dom, "togglePaySubtitleDesc");
+  ])(
+    "$description",
+    async ({
+      role,
+      captured = CAPTURED,
+      capture = "write",
+      numberMovedTo,
+      change,
+      company,
+      numberAfter
+    }) => {
+      if (capture === "write") {
+        ctx.capture.write(captured, NUMBER, { role: role, country: "GB" });
+      } else {
+        ctx.capture.nameField(role).val(captured);
+        ctx.capture.numberField(role).val(NUMBER);
+      }
+      await settle();
+      if (numberMovedTo) ctx.capture.numberField(role).val(numberMovedTo);
+      const toggle = jest.spyOn(ctx.dom, "togglePaySubtitleDesc");
 
-    store[change](storeKey, { company: company });
-    await settle();
+      store[change](STORE_KEY[role], { company: company });
+      await settle();
 
-    const order = ctx.Twoinc.getInstance().customerCompany;
-    expect(ctx.capture.nameField(role).val()).toBe(company);
-    expect(ctx.capture.numberField(role).val()).toBe(numberAfter);
-    expect(order.organization_number).toBe(numberAfter);
-    // An order company with no number is no order company at all.
-    expect(order.company_name).toBe(numberAfter ? company : "");
-    // With nothing captured the buyer is told a company is needed, which is
-    // the prompt to search again.
-    expect(toggle.mock.calls.some((call) => call[0] === "no-company")).toBe(!numberAfter);
-  });
+      const order = ctx.Twoinc.getInstance().customerCompany;
+      expect(ctx.capture.nameField(role).val()).toBe(company);
+      expect(ctx.capture.numberField(role).val()).toBe(numberAfter);
+      expect(order.organization_number).toBe(numberAfter);
+      // An order company with no number is no order company at all.
+      expect(order.company_name).toBe(numberAfter ? company : "");
+      // With nothing captured the buyer is told a company is needed, which is
+      // the prompt to search again. Not asked of a raw pair: `customerCompany`
+      // holds nothing until the first sync, and the approval check that runs
+      // ahead of it in `onUpdatedCheckout()` already says so.
+      if (capture === "write") {
+        expect(toggle.mock.calls.some((call) => call[0] === "no-company")).toBe(!numberAfter);
+      }
+    }
+  );
 });

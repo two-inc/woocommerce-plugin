@@ -355,20 +355,27 @@ let twoincCompanyCapture = {
    * match after some other code path replaced the number behind it, which is
    * exactly the silent-stale-number case this exists to catch.
    *
-   * Runs of whitespace in the name count as one space: the Blocks cart store
-   * hands a name back cleaned up that way, and that is the same company
-   * (TWO-27630).
+   * The name is compared on its letters and digits alone. The Blocks cart
+   * store hands a name back typeset: curly quotes and apostrophes, en and em
+   * dashes, an ellipsis, "4x4" as "4×4", whitespace collapsed. That is the
+   * same company (TWO-27630). The store also strips anything shaped like an
+   * HTML tag, which this cannot fold back, so a name holding one is released
+   * on its first round trip.
    *
    * @param {*} companyName
    * @param {*} companyId
    * @returns {string}
    */
   pairingTag: function (companyName, companyId) {
-    return (
-      twoincUtilHelper.blankToEmpty(companyName).replace(/\s+/g, " ").toLowerCase() +
-      "|" +
-      twoincUtilHelper.blankToEmpty(companyId)
-    );
+    const name = twoincUtilHelper
+      .blankToEmpty(companyName)
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/\u00d7/g, "x")
+      // Whitespace, ASCII punctuation, Latin-1 punctuation and symbols, and
+      // the General Punctuation block.
+      .replace(/[\s\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e\u00a1-\u00bf\u2010-\u206f]+/g, "");
+    return name + "|" + twoincUtilHelper.blankToEmpty(companyId);
   },
 
   /**
@@ -509,11 +516,13 @@ let twoincCompanyCapture = {
    * the "ship to a different address?" checkbox) — `write()`'s own callers
    * get this inline, above, with the RAW value it was actually passed;
    * everyone else reads it back off the DOM.
+   *
+   * It first releases any number its name has left (TWO-27630). That release
+   * writes through `write()`, which re-enters this function once per role
+   * released; each re-entry finds that role's number empty, so it ends there.
    */
   syncOrderCompany: function () {
-    // First, so nothing below reads a number the name beside it has moved
-    // away from (TWO-27630).
-    twoincCompanyCapture.dropUnpairedNumbers();
+    twoincCompanyCapture.releaseNumbersNamesLeft();
     const instance = Twoinc.getInstance();
     const invoice = twoincAddressRoles.invoice();
     // Read the DOM, not the cached `hasCapture()` truth from before this call:
@@ -865,7 +874,9 @@ let twoincCompanyCapture = {
 
   /**
    * Buyer input on the company-name field: drop a now-stale organisation
-   * number and the state that depends on it. Bound to `input`/`change`,
+   * number and the state that depends on it. Broader than `nameLeftNumber()`:
+   * after a buyer edit, a number the tag does not describe goes whichever way
+   * it got there, untagged included. Bound to `input`/`change`,
    * which only fire for a real buyer edit (plugin writes go through `.val()`,
    * which dispatches no event).
    *
@@ -897,17 +908,18 @@ let twoincCompanyCapture = {
 
     twoincCompanyCapture.releaseNumber(role);
 
-    // `write()` already recomputed `customerCompany` (billing-first,
-    // shipping-fallback), so a retype on EITHER role can change what the
-    // order intent sees — re-check it regardless of which role this is.
+    // `releaseNumber()`'s `write()` already recomputed `customerCompany`
+    // (billing-first, shipping-fallback), so a retype on EITHER role can
+    // change what the order intent sees — re-check it regardless of which
+    // role this is. With no number, that check asks for a company again.
     Twoinc.getInstance().getApproval();
     return true;
   },
 
   /**
    * Take a role's number off the form, keeping the name, and redraw what
-   * depended on it. With a name and no number beside it, the checkout asks
-   * for a company search again.
+   * depended on it. The caller's next `getApproval()` then finds no number
+   * and asks the buyer for a company.
    *
    * Deliberately does NOT wipe the address fields; see `guardCompanyRetype()`.
    *
@@ -929,8 +941,9 @@ let twoincCompanyCapture = {
   },
 
   /**
-   * Has the name moved away from a number `write()` captured, with no buyer
-   * event on the name field? The Blocks skin copies the cart store's company
+   * Has the name moved away from a number `write()` captured, whether or not
+   * a buyer event on the name field said so? Checked on both checkouts. The
+   * case that needs it is Blocks: the skin copies the cart store's company
    * into the name carrier with a bare assignment, so the retype guard never
    * sees a name the buyer retyped there (TWO-27630).
    *
@@ -947,7 +960,7 @@ let twoincCompanyCapture = {
     if (!number) return false;
     const $name = twoincCompanyCapture.nameField(role);
     const tag = twoincUtilHelper.blankToEmpty($name.attr(twoincCompanyCapture.PAIRING_ATTR));
-    if (!tag.endsWith("|" + number)) return false;
+    if (!tag.endsWith(twoincCompanyCapture.pairingTag("", number))) return false;
     return tag !== twoincCompanyCapture.pairingTag($name.val(), number);
   },
 
@@ -955,7 +968,7 @@ let twoincCompanyCapture = {
    * Release every role's number its name has left: the one check each
    * re-derivation of the order company runs first, via `syncOrderCompany()`.
    */
-  dropUnpairedNumbers: function () {
+  releaseNumbersNamesLeft: function () {
     [twoincAddressRoles.invoice(), twoincAddressRoles.delivery()].forEach(function (role) {
       if (twoincCompanyCapture.nameLeftNumber(role)) twoincCompanyCapture.releaseNumber(role);
     });

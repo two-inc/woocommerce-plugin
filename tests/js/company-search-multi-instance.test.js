@@ -169,8 +169,12 @@ describe("TwoCompanySearch is instantiable", () => {
     expect(second.getCompanyName()).toBe("Beta Ltd");
     expect(capture.numberField(roles.invoice()).val()).toBe("111111");
     expect(capture.numberField(roles.delivery()).val()).toBe("222222");
-    expect(capture.nameField(roles.invoice()).attr(capture.PAIRING_ATTR)).toBe("alpha ltd|111111");
-    expect(capture.nameField(roles.delivery()).attr(capture.PAIRING_ATTR)).toBe("beta ltd|222222");
+    expect(capture.nameField(roles.invoice()).attr(capture.PAIRING_ATTR)).toBe(
+      capture.pairingTag("Alpha Ltd", "111111")
+    );
+    expect(capture.nameField(roles.delivery()).attr(capture.PAIRING_ATTR)).toBe(
+      capture.pairingTag("Beta Ltd", "222222")
+    );
   });
 
   test("switching one control into manual entry leaves the other in search", () => {
