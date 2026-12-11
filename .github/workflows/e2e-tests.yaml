@@ -269,35 +269,6 @@ jobs:
             echo "enable_api_logging: " . get_option($key)["enable_api_logging"] . PHP_EOL;
           '
 
-      # [DIAG TEMP TWO-27631] Ground truth on why the gateway is missing at checkout.
-      - name: "[DIAG TEMP TWO-27631] gateway state before the tests"
-        run: |
-          set -o pipefail
-          docker compose exec -T wpcli wp plugin list --fields=name,status,version | sed -E "$REDACT_SED"
-          docker compose exec -T wpcli wp eval '
-            echo "WP " . get_bloginfo("version") . " WC " . WC()->version . " PHP " . PHP_VERSION . PHP_EOL;
-            $s = (array) get_option("woocommerce_woocommerce-gateway-tillit_settings", []);
-            foreach ($s as $k => $v) {
-              if (preg_match("/key|secret|token|pass/i", (string) $k)) {
-                $s[$k] = "<redacted len=" . strlen(is_scalar($v) ? (string) $v : wp_json_encode($v)) . ">";
-              }
-            }
-            echo "settings: " . wp_json_encode($s) . PHP_EOL;
-            $all = WC()->payment_gateways()->payment_gateways();
-            echo "registered gateways: " . implode(",", array_keys($all)) . PHP_EOL;
-            $g = $all["woocommerce-gateway-tillit"] ?? null;
-            if (!$g) { echo "Two gateway NOT registered" . PHP_EOL; return; }
-            echo "class=" . get_class($g) . " enabled=" . var_export($g->enabled, true) . " currency=" . get_woocommerce_currency() . PHP_EOL;
-            $st = $g->get_api_key_verification_status();
-            unset($st["body"]);
-            echo "api key verification: " . wp_json_encode($st) . PHP_EOL;
-            echo "is_available=" . var_export($g->is_available(), true) . PHP_EOL;
-            $avail = WC()->payment_gateways()->get_available_payment_gateways();
-            echo "available gateways: " . implode(",", array_keys($avail)) . PHP_EOL;
-          ' 2>&1 | sed -E "$REDACT_SED"
-          docker compose exec -T wordpress sh -c 'cat /var/www/html/wp-content/uploads/wc-logs/*.log 2>/dev/null' | tr -d '\r' | sed -E "$REDACT_SED" | tail -n 60
-          docker compose exec -T wordpress sh -c 'cat /var/www/html/wp-content/debug.log 2>/dev/null' | tr -d '\r' | sed -E "$REDACT_SED" | tail -n 30
-
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -317,12 +288,6 @@ jobs:
           MERCHANT_API_KEY: ${{ steps.secrets.outputs.MERCHANT_API_KEY }}
           TWO_ADMIN_PASSWORD: ${{ steps.secrets.outputs.TWO_ADMIN_PASSWORD }}
           E2E_CHECKOUT_RENDERER: ${{ matrix.renderer }}
-
-      # [DIAG TEMP TWO-27631] What the shop logged while the tests ran, withhold reasons included.
-      - name: "[DIAG TEMP TWO-27631] shop logs after the tests"
-        if: always() && steps.versions.outcome == 'success'
-        run: |
-          docker compose exec -T wordpress sh -c 'ls -la /var/www/html/wp-content/uploads/wc-logs/ 2>&1; grep -h -v " CONTEXT: " /var/www/html/wp-content/uploads/wc-logs/*.log 2>/dev/null' | tr -d '\r' | sed -E 's/^[0-9][0-9T:.+-]* //' | sed -E "$REDACT_SED" | sort | uniq -c | sort -rn | head -n 60
 
       # Company search and lookup reach the e2e fake and every other call
       # reaches Two (TWO-27195), judged from the shop's own API log: the fake
