@@ -59,6 +59,8 @@ until wp plugin activate tillit-payment-gateway; do
   sleep 2
 done
 set -e
+wp option get active_plugins --format=json $SAFE # [DIAG TEMP TWO-27631]
+wp plugin list --fields=name,status $SAFE # [DIAG TEMP TWO-27631]
 
 if [ "$provisioned" = no ]; then
   wp theme activate storefront
@@ -90,7 +92,9 @@ if [ "$provisioned" = no ]; then
   wp option update woocommerce_default_country $WOOCOM_DEFAULT_COUNTRY
   wp option update twoinc_dev_provisioned yes
 fi
+wp option get active_plugins --format=json $SAFE # [DIAG TEMP TWO-27631]
 
 # Env values (TWO_API_KEY / TWO_API_BASE_URL) override the JSON
 bash /opt/tillit-payment-gateway/dev/configure
+wp option get active_plugins --format=json $SAFE # [DIAG TEMP TWO-27631]
 sleep infinity

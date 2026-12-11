@@ -196,6 +196,12 @@ jobs:
           done
           docker compose logs wpcli 2>&1 | grep -q "sleep infinity" || (echo "Bootstrap failed" && docker compose logs && exit 1)
 
+      # [DIAG TEMP TWO-27631] Which step leaves the gateway plugin inactive.
+      - name: "[DIAG TEMP TWO-27631] wpcli bootstrap log"
+        run: |
+          docker compose logs --no-color wpcli 2>&1 | grep -viE "api_key|random_price|shuf -i" | sed -E "$REDACT_SED" | cut -c1-300 | tail -n 200
+          docker compose exec -T wpcli wp option get active_plugins --format=json --skip-plugins --skip-themes
+
       # A leg that booted something other than its combination would green
       # having tested a version nobody asked for.
       - name: Record the versions under test
@@ -247,6 +253,7 @@ jobs:
             wordpress env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             WC_CORE_TEMPLATE_PATH=/var/www/html/wp-content/plugins/woocommerce/templates/checkout/payment-method.php \
             php tests/unit/run.php
+          docker compose exec -T wpcli wp option get active_plugins --format=json --skip-plugins --skip-themes # [DIAG TEMP TWO-27631]
 
       - name: Configure the shop for the ${{ matrix.renderer }} checkout
         run: |
@@ -271,6 +278,7 @@ jobs:
 
       # [DIAG TEMP TWO-27631] Ground truth on why the gateway is missing at checkout.
       - name: "[DIAG TEMP TWO-27631] gateway state before the tests"
+        continue-on-error: true
         run: |
           set -o pipefail
           docker compose exec -T wpcli wp plugin list --fields=name,status,version | sed -E "$REDACT_SED"
