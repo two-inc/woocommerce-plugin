@@ -355,15 +355,37 @@ let twoincCompanyCapture = {
    * match after some other code path replaced the number behind it, which is
    * exactly the silent-stale-number case this exists to catch.
    *
+   * The name is compared as text, not markup (TWO-27630). Entities are decoded,
+   * because a Blocks cart store can hand back "A &amp; B" for a field holding
+   * "A & B". Whitespace runs, no-break spaces included, count as one space.
+   *
    * @param {*} companyName
    * @param {*} companyId
    * @returns {string}
    */
   pairingTag: function (companyName, companyId) {
+    let name = twoincUtilHelper.blankToEmpty(companyName);
+    if (name.indexOf("&") !== -1) {
+      // A textarea parses its markup as text, so nothing in it can run.
+      const decoder = document.createElement("textarea");
+      decoder.innerHTML = name;
+      name = decoder.value;
+    }
     return (
-      twoincUtilHelper.blankToEmpty(companyName).toLowerCase() +
+      name
+        .replace(/[\s\u00a0\u202f]+/g, " ")
+        .trim()
+        .toLowerCase() +
       "|" +
       twoincUtilHelper.blankToEmpty(companyId)
+    );
+  },
+
+  /** Whether `role`'s name field carries the tag for this name and number. */
+  isPairedWith: function (role, companyName, companyId) {
+    return (
+      twoincCompanyCapture.nameField(role).attr(twoincCompanyCapture.PAIRING_ATTR) ===
+      twoincCompanyCapture.pairingTag(companyName, companyId)
     );
   },
 
@@ -382,6 +404,24 @@ let twoincCompanyCapture = {
   write: function (companyName, companyId, options) {
     const opts = options || {};
     const role = opts.role || twoincAddressRoles.primary();
+    twoincCompanyCapture.writeRole(companyName, companyId, opts, role);
+    // Where the delivery address is also the invoice one, a delivery capture is
+    // the invoice capture too, so it goes into the invoice carriers as well
+    // (TWO-27630). Otherwise the number an earlier restore left there would go
+    // out beside the name Blocks mirrors into billing. Second, so the invoice
+    // write leaves `customerCompany` on this pair.
+    if (role === twoincAddressRoles.delivery() && twoincAddressRoles.deliveryIsInvoice()) {
+      twoincCompanyCapture.writeRole(
+        companyName,
+        companyId,
+        Object.assign({}, opts, { country: opts.country || twoincAddressRoles.country(role) }),
+        twoincAddressRoles.invoice()
+      );
+    }
+  },
+
+  /** `write()` for one role's carriers. */
+  writeRole: function (companyName, companyId, opts, role) {
     // A delivery pick that is also the invoice address is the order's company
     // too, so the next page (the classic checkout among them) replays it
     // with its term chips (ABN-644).
@@ -519,13 +559,28 @@ let twoincCompanyCapture = {
     // country the buyer changed after capturing without re-searching is
     // reflected here rather than replayed from an earlier moment.
     if (twoincCompanyCapture.hasCapture(invoice)) {
-      instance.customerCompany.company_name = twoincUtilHelper.blankToEmpty(
-        twoincCompanyCapture.nameField(invoice).val()
-      );
-      instance.customerCompany.organization_number = twoincUtilHelper.blankToEmpty(
-        twoincCompanyCapture.numberField(invoice).val()
-      );
-      instance.customerCompany.country_prefix = twoincAddressRoles.country(invoice);
+      const name = twoincUtilHelper.blankToEmpty(twoincCompanyCapture.nameField(invoice).val());
+      let number = twoincUtilHelper.blankToEmpty(twoincCompanyCapture.numberField(invoice).val());
+      let country = twoincAddressRoles.country(invoice);
+      // The number goes out only while the name is still the one it was
+      // captured with (TWO-27630): Blocks can move the name under it with a
+      // bare assignment. Where the delivery address is the invoice one, a
+      // delivery capture of that same name supplies the number instead.
+      if (!twoincCompanyCapture.isPairedWith(invoice, name, number)) {
+        const delivery = twoincAddressRoles.delivery();
+        const deliveryNumber = twoincUtilHelper.blankToEmpty(
+          twoincCompanyCapture.numberField(delivery).val()
+        );
+        const fromDelivery =
+          twoincAddressRoles.deliveryIsInvoice() &&
+          deliveryNumber !== "" &&
+          twoincCompanyCapture.isPairedWith(delivery, name, deliveryNumber);
+        number = fromDelivery ? deliveryNumber : "";
+        if (fromDelivery) country = twoincAddressRoles.country(delivery);
+      }
+      instance.customerCompany.company_name = name;
+      instance.customerCompany.organization_number = number;
+      instance.customerCompany.country_prefix = country;
       return;
     }
     if (!twoincCompanyCapture.deliveryIsOrderCompanySource()) {
