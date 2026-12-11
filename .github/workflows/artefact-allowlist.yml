@@ -4,6 +4,10 @@ name: Artefact allowlist
 # workspace minus .distignore into a tillit-payment-gateway/ directory and
 # zips it) and fails when the zip holds a top-level entry that
 # .release-allowlist does not name (TWO-27519).
+#
+# The rsync line copies the "Using .distignore" branch of deploy.sh in
+# 10up/action-wordpress-plugin-deploy, which deploy.yaml runs at @stable
+# (unpinned). Re-check it against that script if the deploy changes.
 on:
   pull_request:
   workflow_dispatch:
