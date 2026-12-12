@@ -133,10 +133,14 @@ services:
       TWO_BRAND_CODE: "${TWO_BRAND_CODE:-}"
       TWO_API_KEY: "${TWO_API_KEY:-}"
       TWO_API_BASE_URL: "${TWO_API_BASE_URL:-}"
+      # Pins WP-CLI's context to "cli"; docker/wp-cli.yml says why (TWO-27631).
+      WP_CLI_CONFIG_PATH: /opt/tillit-payment-gateway/docker/wp-cli.yml
     volumes:
       - wordpress_data:/var/www/html
       - .:/opt/tillit-payment-gateway
       - .:/var/www/html/wp-content/plugins/tillit-payment-gateway
+      # Raises wp-cli's memory_limit above PHP's 128M default (TWO-27631).
+      - ./docker/wpcli-php.ini:/usr/local/etc/php/conf.d/zz-wpcli.ini:ro
     depends_on:
       mariadb:
         condition: service_healthy
