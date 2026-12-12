@@ -223,8 +223,10 @@ if (!class_exists('WC_Twoinc_Payment_Terms')) {
          */
         public static function hold_store_api_checkout_term($response, $handler, $request)
         {
-            if (!is_object($request) || !method_exists($request, 'get_route') || $request->get_method() !== 'POST'
-                || !preg_match('#^/wc/store(/v\d+)?/checkout$#i', (string) $request->get_route())) {
+            if (
+                !is_object($request) || !method_exists($request, 'get_route') || $request->get_method() !== 'POST'
+                || !preg_match('#^/wc/store(/v\d+)?/checkout$#i', (string) $request->get_route())
+            ) {
                 return $response;
             }
             $gateway = WC_Twoinc::get_instance();
