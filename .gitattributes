@@ -13,6 +13,7 @@ tests/ export-ignore
 
 # Files to ignore
 .distignore export-ignore
+.release-allowlist export-ignore
 .gitignore export-ignore
 .gitattributes export-ignore
 .pre-commit-config.yaml export-ignore
