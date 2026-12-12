@@ -944,6 +944,25 @@ describe("blocks-checkout.js gates on the shared terms consent", () => {
     expect(paymentSetup(true).meta.paymentMethodData.twoinc_terms_accepted).toBe("1");
   });
 
+  // TWO-27633: the Store API posts only the payment data, so the chosen term
+  // travels in it, or the order is booked on the term held for the buyer.
+  test.each([
+    ["", undefined, "with no term field on the page, none is sent"],
+    [
+      '<input type="hidden" name="two_selected_term" value="30">',
+      "30",
+      "the rendered field is sent before the chips draw"
+    ],
+    [
+      '<input type="hidden" name="two_selected_term" value="30"><div class="twoinc-term-chips"><input type="hidden" name="two_selected_term" value="60"></div>',
+      "60",
+      "the chips' own field wins, as it does in the classic form post"
+    ]
+  ])("%#: %s -> %p: %s", (markup, expected) => {
+    document.body.innerHTML = markup;
+    expect(paymentSetup(true).meta.paymentMethodData.two_selected_term).toBe(expected);
+  });
+
   // TWO-26292: the classic checkout disables Two after a declined or failed
   // availability check (TWO-25657); Blocks keeps its own radio selected, so
   // the submit itself is refused.

@@ -12,8 +12,6 @@ if (!class_exists('WC_Twoinc_Checkout')) {
     {
         private $wc_twoinc;
 
-        /** WC session key holding the company captured in the current cart. */
-        const CAPTURED_COMPANY_SESSION_KEY = 'twoinc_captured_company';
         const CAPTURED_FIELD_MAX_LENGTH = 100;
 
         public function __construct($wc_twoinc)
@@ -558,17 +556,6 @@ if (!class_exists('WC_Twoinc_Checkout')) {
             return in_array($input, self::CUSTOMER_UNSAVED_CAPTURE_FIELDS, true) ? '' : $value;
         }
 
-        /** @return object|null */
-        private static function capture_session()
-        {
-            $session = function_exists('WC') && WC() ? WC()->session : null;
-            if (!$session || !method_exists($session, 'get') || !method_exists($session, 'set')) {
-                return null;
-            }
-
-            return $session;
-        }
-
         /** @return bool */
         private static function cart_has_contents()
         {
@@ -578,17 +565,15 @@ if (!class_exists('WC_Twoinc_Checkout')) {
         }
 
         /**
+         * Kept per buyer outside the WC session (WC_Twoinc_Buyer_State): the company pick that records it also
+         * starts update_order_review through the address autofill (TWO-27633).
+         *
          * @param string $country the country the company was captured under; kept so a
          *   replay can never pair the number with another country (TWO-26286)
          * @return void
          */
         public static function remember_captured_company($company_id, $company_name, $country = '')
         {
-            $session = self::capture_session();
-            if (!$session) {
-                return;
-            }
-
             if ((string) $company_id === '' && (string) $company_name === '') {
                 self::forget_captured_company();
                 return;
@@ -600,7 +585,7 @@ if (!class_exists('WC_Twoinc_Checkout')) {
                 return;
             }
 
-            $session->set(self::CAPTURED_COMPANY_SESSION_KEY, [
+            WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::CAPTURED_COMPANY, [
                 'company_id' => (string) $company_id,
                 'company_name' => (string) $company_name,
                 'country' => self::country_code($country),
@@ -610,10 +595,7 @@ if (!class_exists('WC_Twoinc_Checkout')) {
         /** @return void */
         public static function forget_captured_company()
         {
-            $session = self::capture_session();
-            if ($session) {
-                $session->set(self::CAPTURED_COMPANY_SESSION_KEY, null);
-            }
+            WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::CAPTURED_COMPANY, null);
         }
 
         /** @return void */
@@ -646,10 +628,6 @@ if (!class_exists('WC_Twoinc_Checkout')) {
             }
 
             $blank = ['company_id' => '', 'company_name' => '', 'country' => ''];
-            $session = self::capture_session();
-            if (!$session) {
-                return $blank;
-            }
 
             // Judged on the read as well as on the hooks above, so a removal
             // path that reaches neither still cannot replay into a later cart.
@@ -658,7 +636,7 @@ if (!class_exists('WC_Twoinc_Checkout')) {
                 return $blank;
             }
 
-            $remembered = $session->get(self::CAPTURED_COMPANY_SESSION_KEY, null);
+            $remembered = WC_Twoinc_Buyer_State::get(WC_Twoinc_Buyer_State::CAPTURED_COMPANY);
             if (!is_array($remembered)) {
                 return $blank;
             }
@@ -681,6 +659,7 @@ if (!class_exists('WC_Twoinc_Checkout')) {
 
         public static function ajax_remember_company(): void
         {
+            WC_Twoinc_Buyer_State::leave_session_unsaved();
             if (!check_ajax_referer('twoinc_checkout', 'csrf_token', false)) {
                 wp_send_json_error('Invalid security token');
                 return;
@@ -695,7 +674,7 @@ if (!class_exists('WC_Twoinc_Checkout')) {
         }
 
         /**
-         * Bounded because whatever this accepts is held in the session row and
+         * Bounded because whatever this accepts is held per buyer and
          * echoed into every later checkout render.
          */
         private static function posted_capture_field(string $key): string

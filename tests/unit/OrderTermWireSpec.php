@@ -115,7 +115,8 @@ final class OrderTermWireSpec
      * @param string $channel 'ajax' records the selection through the select-term AJAX and posts no term with the
      *                        submit; 'posted' leaves the session on $sessionTerm (the default unless a test says otherwise) and posts the hidden field with the submit;
      *                        'session' finds the term already in the session (recorded earlier, since withdrawn by the
-     *                        merchant) and posts no term with the submit
+     *                        merchant) and posts no term with the submit; 'payment_data' holds nothing for the buyer
+     *                        and posts the term as the block checkout's payment data
      *
      * @return array{0:array,1:?array,2:object,3:mixed,4:mixed} the select-term reply (ajax only), the POST /v1/order
      *                                                  body (null when none was sent), the order, process_payment()'s
@@ -145,18 +146,22 @@ final class OrderTermWireSpec
         $reply = [];
         try {
             if ($channel === 'ajax') {
-                // 1. The buyer picks a chip: the checkout posts it and the plugin records it in the session.
+                // 1. The buyer picks a chip: the checkout posts it and the plugin records it for this buyer.
                 $_POST = ['days' => (string) $selectedDays];
                 $GLOBALS['__twoinc_test_ajax_json'] = null;
                 WC_Twoinc_Payment_Terms::ajax_select_term();
                 $reply = (array) $GLOBALS['__twoinc_test_ajax_json'];
                 $_POST = [];
             } elseif ($channel === 'session') {
-                WC()->session->set(WC_Twoinc_Payment_Terms::SESSION_KEY, $selectedDays);
+                WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, $selectedDays);
+            } elseif ($channel === 'payment_data') {
+                // The block checkout's submit: the Store API posts only the payment data, and nothing is held for
+                // the buyer (never recorded, or evicted from the cache) (TWO-27633).
+                $_POST = [WC_Twoinc_Payment_Terms::TERM_FIELD => (string) $selectedDays];
             } else {
                 // The session has not caught up with the chip: the hidden field is the only signal on the submit.
-                WC()->session->set(WC_Twoinc_Payment_Terms::SESSION_KEY, $sessionTerm);
-                $_POST = [WC_Twoinc_Payment_Terms::SESSION_KEY => (string) $selectedDays];
+                WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, $sessionTerm);
+                $_POST = [WC_Twoinc_Payment_Terms::TERM_FIELD => (string) $selectedDays];
             }
 
             // 2. The buyer submits payment.
@@ -176,7 +181,7 @@ final class OrderTermWireSpec
         }
         TinyAssert::true(count($bodies) <= 1, 'at most one POST /v1/order reached the wire');
 
-        return [$reply, $bodies[0] ?? null, $order, $result, WC()->session->get(WC_Twoinc_Payment_Terms::SESSION_KEY)];
+        return [$reply, $bodies[0] ?? null, $order, $result, WC_Twoinc_Buyer_State::get(WC_Twoinc_Buyer_State::TERM)];
     }
 
     private static function testSelectedTermIsWhatTheOrderBodyCarries(): void
@@ -192,6 +197,7 @@ final class OrderTermWireSpec
             ['posted', 60, 'standard', 60, null, 'a non-default 60 posted with the submit is sent as 60 while the session still holds 30'],
             ['posted', 90, 'standard', 90, null, 'a non-default 90 posted with the submit is sent as 90 while the session still holds 30'],
             ['posted', 60, 'end_of_month', 60, 'END_OF_MONTH', 'an end-of-month 60 posted with the submit is sent as 60 with END_OF_MONTH'],
+            ['payment_data', 60, 'standard', 60, null, 'a 60 in the block checkout payment data is sent as 60 with nothing held for the buyer'],
         ];
         foreach ($cases as [$channel, $selected, $termType, $expectedDays, $expectedFrom, $description]) {
             [, $body, $order, $result] = self::placeOrderSelecting($channel, $selected, $termType);
@@ -268,10 +274,10 @@ final class OrderTermWireSpec
         // An empty offered set is the submit's deliberate fail-open: no term is offered, so none can be unoffered.
         $emptyGateway = self::gateway('standard', []);
         WC()->session = new StubSession();
-        WC()->session->set(WC_Twoinc_Payment_Terms::SESSION_KEY, 45);
+        WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, 45);
         $_POST = [];
         TinyAssert::same(0, WC_Twoinc_Payment_Terms::get_unoffered_chosen_term($emptyGateway), 'with no term offered at all, a recorded 45 is not refused');
-        $_POST = [WC_Twoinc_Payment_Terms::SESSION_KEY => '45'];
+        $_POST = [WC_Twoinc_Payment_Terms::TERM_FIELD => '45'];
         TinyAssert::same(0, WC_Twoinc_Payment_Terms::get_unoffered_chosen_term($emptyGateway), 'with no term offered at all, a posted 45 is not refused');
         $_POST = [];
     }

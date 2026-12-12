@@ -2727,7 +2727,7 @@ if (!class_exists('WC_Twoinc')) {
                 if ($selected !== null) {
                     $term_input = sprintf(
                         '<input type="hidden" name="%s" value="%d" />',
-                        esc_attr(WC_Twoinc_Payment_Terms::SESSION_KEY),
+                        esc_attr(WC_Twoinc_Payment_Terms::TERM_FIELD),
                         $selected
                     );
                 }
@@ -6521,21 +6521,26 @@ if (!class_exists('WC_Twoinc')) {
         }
 
         /**
-         * Carries a guest's verdicts to the user id WooCommerce switches the session to
-         * when the guest logs in or creates an account at checkout, before payment is
-         * processed. Hooked to woocommerce_guest_session_to_user_id (WooCommerce 8.8+).
+         * Carries a guest's verdicts, term and company pick to the user id WooCommerce switches
+         * the session to when the guest logs in or creates an account at checkout, before
+         * payment is processed. Hooked to woocommerce_guest_session_to_user_id (WooCommerce
+         * 8.8+), which only moves what the login hooks have not already moved.
          * A guest verdict replaces the account's own for the same company. Only a
          * guest's, as WooCommerce migrates only a guest session: a signed-in user's
          * verdicts are their own, never another account's. A user id is all digits;
          * a guest id is a generated hash.
+         *
+         * @param bool $replace drop the account's own term and company pick where the guest has
+         *   none, as WooCommerce drops the account's session for the guest's (TWO-27633)
          */
-        public static function carry_intent_verdicts($guest_id, $user_id): void
+        public static function carry_guest_state($guest_id, $user_id, bool $replace = false): void
         {
             $from = (string) $guest_id;
             $to = (string) $user_id;
             if ($from === '' || $to === '' || $from === $to || (string) (int) $from === $from) {
                 return;
             }
+            WC_Twoinc_Buyer_State::carry($from, $to, $replace);
             $verdicts = WC_Twoinc_Intent_Verdicts::read($from);
             if ($verdicts !== []) {
                 WC_Twoinc_Intent_Verdicts::write($to, $verdicts + WC_Twoinc_Intent_Verdicts::read($to));
@@ -6543,13 +6548,16 @@ if (!class_exists('WC_Twoinc')) {
         }
 
         /**
-         * The same from the session's current id, for WooCommerce before 8.8, while the
-         * session still holds the guest id: woocommerce_created_customer passes the new
-         * user's id, wp_login the login name and then the user.
+         * The same from the session's current id, while the session still holds the guest
+         * id: woocommerce_created_customer passes the new user's id, wp_login the login name
+         * and then the user. These fire first. When the browser has a guest session cookie, they
+         * replace the account's term and company pick with the guest's, as WooCommerce replaces
+         * the account's session. Without one, WooCommerce keeps the account's session, and so do they.
          */
-        public static function carry_session_intent_verdicts_to($user_id, $user = null): void
+        public static function carry_session_guest_state_to($user_id, $user = null): void
         {
-            self::carry_intent_verdicts(self::session_customer_id(), is_object($user) && isset($user->ID) ? $user->ID : $user_id);
+            $to = is_object($user) && isset($user->ID) ? $user->ID : $user_id;
+            self::carry_guest_state(self::session_customer_id(), $to, WC_Twoinc_Buyer_State::has_session_cookie());
         }
 
         /** @return bool|null Null = no answer, never a decline. */

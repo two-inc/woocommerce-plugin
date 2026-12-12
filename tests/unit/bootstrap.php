@@ -494,9 +494,25 @@ class StubSession
         $this->has_session = (bool) $set;
     }
 
+    /**
+     * Every key set(), __set() or __unset() was called with, in order: each marks a WooCommerce session for
+     * saving, so a checkout wc-ajax handler must leave this empty (TWO-27633).
+     */
+    public $writes = [];
+
+    /** Each new session is a new shopper, so state kept per shopper outside the session starts empty too. */
+    private $customer_id;
+
+    private static $sessions = 0;
+
+    public function __construct()
+    {
+        $this->customer_id = 't_stubshopper' . (++self::$sessions);
+    }
+
     public function get_customer_id()
     {
-        return $GLOBALS['__twoinc_test_session_customer'] ?? 't_stubshopper';
+        return $GLOBALS['__twoinc_test_session_customer'] ?? $this->customer_id;
     }
 
     public function get($key, $default = null)
@@ -506,8 +522,41 @@ class StubSession
 
     public function set($key, $value)
     {
+        $this->writes[] = $key;
         $this->data[$key] = $value;
     }
+
+    // WC_Session's magic accessors: the setters mark the session for saving as set() does.
+    public function __get($key)
+    {
+        return $this->get($key);
+    }
+
+    public function __isset($key)
+    {
+        return isset($this->data[$key]);
+    }
+
+    public function __set($key, $value)
+    {
+        $this->set($key, $value);
+    }
+
+    public function __unset($key)
+    {
+        $this->writes[] = $key;
+        unset($this->data[$key]);
+    }
+
+    /** What WooCommerce hooks to shutdown at priority 20; the spec checks a wc-ajax handler unhooks it. */
+    public function save_data()
+    {
+    }
+}
+
+function is_user_logged_in()
+{
+    return !empty($GLOBALS['__twoinc_test_logged_in']);
 }
 
 /**
@@ -1610,7 +1659,7 @@ class StubIntentCart
     public function calculate_totals()
     {
         $this->calculated++;
-        $this->term_at_totals = WC()->session ? WC()->session->get('two_selected_term') : null;
+        $this->term_at_totals = WC_Twoinc_Payment_Terms::held_term() ?: null;
     }
 }
 
@@ -1791,6 +1840,7 @@ function get_current_user_id()
 function set_transient($key, $value, $expiration = 0)
 {
     $GLOBALS['__twoinc_test_transients'][$key] = $value;
+    $GLOBALS['__twoinc_test_transient_ttls'][$key] = $expiration;
     return true;
 }
 
@@ -2332,6 +2382,7 @@ require WC_TWOINC_PLUGIN_PATH . 'class/WC_Twoinc_Helper.php';
 require WC_TWOINC_PLUGIN_PATH . 'class/WC_Twoinc_FX.php';
 require WC_TWOINC_PLUGIN_PATH . 'class/WC_Twoinc_Rate_Limiter.php';
 require WC_TWOINC_PLUGIN_PATH . 'class/WC_Twoinc_Intent_Verdicts.php';
+require WC_TWOINC_PLUGIN_PATH . 'class/WC_Twoinc_Buyer_State.php';
 require WC_TWOINC_PLUGIN_PATH . 'class/WC_Twoinc_Surcharge_Method_Exception.php';
 require WC_TWOINC_PLUGIN_PATH . 'class/WC_Twoinc_Order_Postprocessing_Exception.php';
 require WC_TWOINC_PLUGIN_PATH . 'class/WC_Twoinc_Shop_Match_Exception.php';

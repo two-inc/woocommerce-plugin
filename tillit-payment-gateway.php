@@ -90,6 +90,7 @@ function load_twoinc_classes()
     require_once __DIR__ . '/class/WC_Twoinc_FX.php';
     require_once __DIR__ . '/class/WC_Twoinc_Rate_Limiter.php';
     require_once __DIR__ . '/class/WC_Twoinc_Intent_Verdicts.php';
+    require_once __DIR__ . '/class/WC_Twoinc_Buyer_State.php';
     require_once __DIR__ . '/class/WC_Twoinc_Surcharge_Method_Exception.php';
     require_once __DIR__ . '/class/WC_Twoinc_Order_Postprocessing_Exception.php';
     require_once __DIR__ . '/class/WC_Twoinc_Shop_Match_Exception.php';
@@ -179,6 +180,8 @@ function load_twoinc_classes()
     add_filter('woocommerce_cancel_unpaid_order', ['WC_Twoinc_Pending_Recovery', 'filter_cancel_unpaid'], WC_Twoinc_Pending_Recovery::UNPAID_FILTER_PRIORITY, 2);
     add_action('wc_ajax_two_term_fees', ['WC_Twoinc_Payment_Terms', 'ajax_term_fees']);
     add_action('wc_ajax_two_select_term', ['WC_Twoinc_Payment_Terms', 'ajax_select_term']);
+    // The blocks checkout prices its order before payment_data reaches the gateway (TWO-27633).
+    add_filter('rest_request_before_callbacks', ['WC_Twoinc_Payment_Terms', 'hold_store_api_checkout_term'], 10, 3);
     add_action('wc_ajax_two_sole_trader_availability', ['WC_Twoinc_Sole_Trader', 'ajax_availability']);
     add_action('wc_ajax_two_sole_trader_tokens', ['WC_Twoinc_Sole_Trader', 'ajax_tokens']);
 
@@ -187,11 +190,13 @@ function load_twoinc_classes()
     add_action('wc_ajax_two_company_search', ['WC_Twoinc_Api_Proxy', 'ajax_company_search']);
     add_action('wc_ajax_two_company_by_id', ['WC_Twoinc_Api_Proxy', 'ajax_company_by_id']);
     add_action('wc_ajax_two_order_intent', ['WC_Twoinc_Api_Proxy', 'ajax_order_intent']);
-    // The intent's verdicts follow a guest who logs in or creates an account at checkout, and
-    // expire with WooCommerce's guest sessions (TWO-27353).
-    add_action('woocommerce_guest_session_to_user_id', ['WC_Twoinc', 'carry_intent_verdicts'], 10, 2);
-    add_action('woocommerce_created_customer', ['WC_Twoinc', 'carry_session_intent_verdicts_to']);
-    add_action('wp_login', ['WC_Twoinc', 'carry_session_intent_verdicts_to'], 10, 2);
+    // The intent's verdicts, the term and the company pick follow a guest who logs in or creates an
+    // account at checkout, and expire with WooCommerce's sessions (TWO-27353, TWO-27633). The term and
+    // the company pick end with the session at logout, as they did when the session held them.
+    add_action('woocommerce_guest_session_to_user_id', ['WC_Twoinc', 'carry_guest_state'], 10, 2);
+    add_action('woocommerce_created_customer', ['WC_Twoinc', 'carry_session_guest_state_to']);
+    add_action('wp_login', ['WC_Twoinc', 'carry_session_guest_state_to'], 10, 2);
+    add_action('wp_logout', ['WC_Twoinc_Buyer_State', 'forget_user']);
     add_action('woocommerce_cleanup_sessions', ['WC_Twoinc_Intent_Verdicts', 'delete_expired']);
     add_action('wc_ajax_two_payment_terms', ['WC_Twoinc_Api_Proxy', 'ajax_payment_terms']);
     add_action('wc_ajax_two_supported_countries', ['WC_Twoinc_Api_Proxy', 'ajax_supported_countries']);

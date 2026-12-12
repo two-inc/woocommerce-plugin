@@ -59,11 +59,22 @@ description: "Keyboard, naming and commit behaviour of the payment-term chip rad
   it the ordinary click path drops focus to the body too.
 - **One resolver decides the term a request is charged for.**
   `WC_Twoinc_Payment_Terms::resolve_charged_term()` prefers the posted hidden
-  field and falls back to the session, and the cart fee, the availability gate
+  field and falls back to the held term, and the cart fee, the availability gate
   and the order payload all read it. The field follows a chip the moment the
-  buyer moves to it while the session follows a round trip later, so a fee
-  resolved from the session alone charges the term the buyer left while the order
-  is booked on the one they chose.
+  buyer moves to it while the held term follows a round trip later, so a fee
+  resolved from the held term alone charges the term the buyer left while the
+  order is booked on the one they chose.
+- **The selection post never writes or saves the WooCommerce session.** It
+  overlaps `update_order_review`, and a session save would put back the address
+  that update has just saved. The held term lives in `WC_Twoinc_Buyer_State`, a
+  transient per session customer id that lasts as long as WooCommerce keeps the
+  session. `tests/unit/WcAjaxSessionSpec.php` runs every wc-ajax handler.
+- **Both checkouts post the term with the order.** The classic form carries the
+  hidden field; the block checkout sends it in the Store API payment data
+  (`captured()` in `blocks-checkout.js`). The fee and the order both follow
+  the posted term. The Store API route prices the cart before payment data
+  reaches the gateway, so `hold_store_api_checkout_term` reads it from the
+  request first. The held term only drives the displayed total.
 - **Selection follows focus, so the commit is coalesced.** Each committed change
   costs a selection post, a full checkout update and a fresh fee quote, and an arrow
   sweep crosses every chip on the way. The arrow keys update the chips and the hidden

@@ -15,6 +15,7 @@ require __DIR__ . '/OrderTermWireSpec.php';
 require __DIR__ . '/PendingRecoverySpec.php';
 require __DIR__ . '/BuyerPhoneSpec.php';
 require __DIR__ . '/StoreApiCompanySpec.php';
+require __DIR__ . '/WcAjaxSessionSpec.php';
 
 final class TinyAssert
 {
@@ -1160,7 +1161,7 @@ final class BrandConfigSpec
             putenv($var);
         }
         $GLOBALS['__twoinc_test_options'] = [];
-        unset($_POST[WC_Twoinc_Payment_Terms::SESSION_KEY]);
+        unset($_POST[WC_Twoinc_Payment_Terms::TERM_FIELD]);
         WC_Twoinc_Payment_Terms::reset_fee_cache();
         WC_Twoinc_Sole_Trader::reset_cache();
         WC_Twoinc::reset_merchant_record_memo();
@@ -4097,9 +4098,9 @@ final class BrandConfigSpec
     {
         $source = (string) file_get_contents(dirname(__DIR__, 2) . '/tillit-payment-gateway.php');
         $registrations = [
-            'woocommerce_guest_session_to_user_id' => [['WC_Twoinc', 'carry_intent_verdicts'], 2, "add_action('woocommerce_guest_session_to_user_id', ['WC_Twoinc', 'carry_intent_verdicts'], 10, 2);"],
-            'woocommerce_created_customer' => [['WC_Twoinc', 'carry_session_intent_verdicts_to'], 1, "add_action('woocommerce_created_customer', ['WC_Twoinc', 'carry_session_intent_verdicts_to']);"],
-            'wp_login' => [['WC_Twoinc', 'carry_session_intent_verdicts_to'], 2, "add_action('wp_login', ['WC_Twoinc', 'carry_session_intent_verdicts_to'], 10, 2);"],
+            'woocommerce_guest_session_to_user_id' => [['WC_Twoinc', 'carry_guest_state'], 2, "add_action('woocommerce_guest_session_to_user_id', ['WC_Twoinc', 'carry_guest_state'], 10, 2);"],
+            'woocommerce_created_customer' => [['WC_Twoinc', 'carry_session_guest_state_to'], 1, "add_action('woocommerce_created_customer', ['WC_Twoinc', 'carry_session_guest_state_to']);"],
+            'wp_login' => [['WC_Twoinc', 'carry_session_guest_state_to'], 2, "add_action('wp_login', ['WC_Twoinc', 'carry_session_guest_state_to'], 10, 2);"],
         ];
         foreach ($registrations as $hook => [$callback, $accepted_args, $line]) {
             add_action($hook, $callback, 10, $accepted_args);
@@ -4213,7 +4214,7 @@ final class BrandConfigSpec
         foreach ($cases as [$expires_in, $expected, $description]) {
             self::clearIntentVerdicts();
             WC_Twoinc::record_order_intent_verdict('923456789', false);
-            $name = WC_Twoinc_Brand::prefixed_name('intent_verdicts_') . md5('t_stubshopper');
+            $name = WC_Twoinc_Brand::prefixed_name('intent_verdicts_') . md5(WC()->session->get_customer_id());
             $row = explode('|', (string) ($GLOBALS['__twoinc_test_options'][$name] ?? ''), 2);
             TinyAssert::same(['923456789' => false], json_decode($row[1] ?? '', true), "$description: the row was not written where expected");
             $GLOBALS['__twoinc_test_options'][$name] = ($expires_in === null ? '' : time() + $expires_in) . '|' . $row[1];
@@ -8558,7 +8559,8 @@ final class BrandConfigSpec
      * the same term. The hidden checkout field follows a chip the
      * moment the buyer moves to it, while the session follows it a round trip
      * later, so a fee resolved from the session alone charges the term the
-     * buyer left.
+     * buyer left. The blocks checkout prices the order before its payment_data
+     * reaches $_POST, so its posted chip is held from the Store API request.
      */
     private static function testCartFeeAndOrderPayloadChargeTheSameTerm(): void
     {
@@ -8591,22 +8593,75 @@ final class BrandConfigSpec
             }
         };
 
-        self::withGatewayInstance($gateway, static function () use ($gateway) {
-            WC_Twoinc_Payment_Terms::reset_fee_cache();
-            WC()->session = new StubSession();
-            WC()->session->set('chosen_payment_method', $gateway->id);
-            WC()->session->set(WC_Twoinc_Payment_Terms::SESSION_KEY, 30);
-            WC()->customer = new StubCustomer('NO');
-            $_POST[WC_Twoinc_Payment_Terms::SESSION_KEY] = '60';
+        $store_api_checkout = static function (string $route, array $payment_data) {
+            return new class ($route, $payment_data) {
+                private string $route;
+                private array $payment_data;
 
-            WC_Twoinc_Payment_Terms::apply_cart_fee(new StubFeeCart());
-            $payload = WC_Twoinc_Payment_Terms::get_order_payload_terms($gateway, new StubOrder());
+                public function __construct(string $route, array $payment_data)
+                {
+                    $this->route = $route;
+                    $this->payment_data = $payment_data;
+                }
 
-            TinyAssert::same([60], $gateway->quoted_terms, 'the cart fee must be quoted for the posted term');
-            TinyAssert::same(60, $payload['terms']['duration_days'], 'the order must be booked on the posted term');
-        });
+                public function get_method(): string
+                {
+                    return 'POST';
+                }
 
-        unset($_POST[WC_Twoinc_Payment_Terms::SESSION_KEY]);
+                public function get_route(): string
+                {
+                    return $this->route;
+                }
+
+                public function get_param($key)
+                {
+                    return $key === 'payment_data' ? $this->payment_data : null;
+                }
+            };
+        };
+
+        $posts_60 = [['key' => WC_Twoinc_Payment_Terms::TERM_FIELD, 'value' => '60']];
+        // [term held for the buyer, classic form post, Store API route, its payment_data, description]
+        $cases = [
+            [30, '60', null, null, 'a classic submit posting 60 over a held 30'],
+            [30, null, '/wc/store/v1/checkout', $posts_60, 'a blocks submit whose payment_data posts 60 over a held 30'],
+            [30, null, '/wc/store/v1/Checkout', $posts_60, 'a blocks submit to the route in other letter case, which WordPress also serves'],
+        ];
+        $saved_post = $_POST;
+        $saved_transients = $GLOBALS['__twoinc_test_transients'] ?? [];
+        foreach ($cases as [$held, $form_term, $route, $payment_data, $description]) {
+            $gateway->quoted_terms = [];
+            $GLOBALS['__twoinc_test_transients'] = []; // each case must reach the pricing call, not the last case's quote
+            self::withGatewayInstance($gateway, static function () use ($gateway, $held, $form_term, $route, $payment_data, $store_api_checkout, $description) {
+                WC_Twoinc_Payment_Terms::reset_fee_cache();
+                WC()->session = new StubSession();
+                WC()->session->set('chosen_payment_method', $gateway->id);
+                if ($held !== null) {
+                    WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, $held);
+                }
+                WC()->customer = new StubCustomer('NO');
+                if ($form_term !== null) {
+                    $_POST[WC_Twoinc_Payment_Terms::TERM_FIELD] = $form_term;
+                }
+                if ($payment_data !== null) {
+                    $passed = WC_Twoinc_Payment_Terms::hold_store_api_checkout_term(null, null, $store_api_checkout($route, $payment_data));
+                    TinyAssert::same(null, $passed, "the Store API response must pass through: {$description}");
+                }
+
+                // The route prices the cart first; only then does WooCommerce put payment_data in $_POST for process_payment.
+                WC_Twoinc_Payment_Terms::apply_cart_fee(new StubFeeCart());
+                if ($payment_data !== null) {
+                    $_POST = array_column($payment_data, 'value', 'key');
+                }
+                $payload = WC_Twoinc_Payment_Terms::get_order_payload_terms($gateway, new StubOrder());
+
+                TinyAssert::same([60], $gateway->quoted_terms, "the cart fee must be quoted for the posted term: {$description}");
+                TinyAssert::same(60, $payload['terms']['duration_days'], "the order must be booked on the posted term: {$description}");
+            });
+            $_POST = $saved_post;
+        }
+        $GLOBALS['__twoinc_test_transients'] = $saved_transients;
     }
 
     /**
@@ -8698,7 +8753,7 @@ final class BrandConfigSpec
     private static function testOrderPayloadCarriesSelectedTermOnly(): void
     {
         $gateway = self::termsGateway(['payment_terms_days' => ['14', '30', '60', '90']]);
-        $_POST[WC_Twoinc_Payment_Terms::SESSION_KEY] = '60';
+        $_POST[WC_Twoinc_Payment_Terms::TERM_FIELD] = '60';
 
         $payment_terms = WC_Twoinc_Payment_Terms::get_order_payload_terms($gateway, new StubOrder());
         $body = WC_Twoinc_Helper::compose_twoinc_order(
@@ -8726,7 +8781,7 @@ final class BrandConfigSpec
     private static function testPaymentTermsInvalidPostFallsBackToDefault(): void
     {
         $gateway = self::termsGateway(['payment_terms_days' => ['30', '60'], 'default_payment_term' => '30']);
-        $_POST[WC_Twoinc_Payment_Terms::SESSION_KEY] = '17';
+        $_POST[WC_Twoinc_Payment_Terms::TERM_FIELD] = '17';
 
         $payment_terms = WC_Twoinc_Payment_Terms::get_order_payload_terms($gateway, new StubOrder());
         TinyAssert::same(30, $payment_terms['terms']['duration_days']);
@@ -12149,7 +12204,7 @@ final class BrandConfigSpec
                 $GLOBALS['__twoinc_test_is_checkout'] = $context !== 'cart';
                 $gateway = self::quoteGateway($options, $responses);
                 WC()->session = new StubSession();
-                WC()->session->set(WC_Twoinc_Payment_Terms::SESSION_KEY, $term);
+                WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, $term);
                 WC()->customer = new StubCustomer('NO');
                 WC()->cart = new StubFeeCart();
                 WC()->cart->empty = $basket === 'empty';
@@ -12172,7 +12227,7 @@ final class BrandConfigSpec
             $gateway = self::quoteGateway($zero_grid, [new WP_Error()]);
             WC()->session = new StubSession();
             WC()->session->set('chosen_payment_method', $gateway->id);
-            WC()->session->set(WC_Twoinc_Payment_Terms::SESSION_KEY, 30);
+            WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, 30);
             self::withGatewayInstance($gateway, static function () {
                 WC_Twoinc_Payment_Terms::apply_cart_fee(new StubFeeCart());
             });
@@ -13566,7 +13621,7 @@ final class BrandConfigSpec
         };
 
         $html = $gateway->build_payment_description();
-        $input = strpos($html, WC_Twoinc_Payment_Terms::SESSION_KEY);
+        $input = strpos($html, WC_Twoinc_Payment_Terms::TERM_FIELD);
         $chips = strpos($html, 'twoinc-term-chips');
 
         TinyAssert::true($input !== false, 'server-rendered term input missing');
@@ -18890,7 +18945,7 @@ final class CaptureMemorySpec
     private static function testACaptureRememberedWithNoCountryReplaysNone(): void
     {
         self::liveCart();
-        WC()->session->set(WC_Twoinc_Checkout::CAPTURED_COMPANY_SESSION_KEY, self::CAPTURED);
+        WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::CAPTURED_COMPANY, self::CAPTURED);
 
         $rendered = self::bootstrap();
         TinyAssert::same(self::CAPTURED['company_id'], $rendered['company_id'], 'the number still reaches the browser');
@@ -20215,4 +20270,5 @@ OrderTermWireSpec::runAll();
 PendingRecoverySpec::runAll();
 BuyerPhoneSpec::runAll();
 StoreApiCompanySpec::runAll();
+WcAjaxSessionSpec::runAll();
 print("All tests passed.\n");

@@ -13,7 +13,8 @@ if (!class_exists('WC_Twoinc_Intent_Verdicts')) {
      * one shared cache entry that would grow by a name per buyer. So the rows are read
      * and written with SQL, as "<expiry timestamp>|<JSON verdicts>", which also lets
      * the cleanup compare expiries in the database. Needs no WooCommerce, so uninstall
-     * can clear the rows after WooCommerce has gone.
+     * can clear the rows after WooCommerce has gone. The buyer's term and company pick
+     * are transients (WC_Twoinc_Buyer_State), where an eviction costs no declined order.
      */
     class WC_Twoinc_Intent_Verdicts
     {
