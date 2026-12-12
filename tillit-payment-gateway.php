@@ -90,6 +90,7 @@ function load_twoinc_classes()
     require_once __DIR__ . '/class/WC_Twoinc_FX.php';
     require_once __DIR__ . '/class/WC_Twoinc_Rate_Limiter.php';
     require_once __DIR__ . '/class/WC_Twoinc_Intent_Verdicts.php';
+    require_once __DIR__ . '/class/WC_Twoinc_Buyer_State.php';
     require_once __DIR__ . '/class/WC_Twoinc_Surcharge_Method_Exception.php';
     require_once __DIR__ . '/class/WC_Twoinc_Order_Postprocessing_Exception.php';
     require_once __DIR__ . '/class/WC_Twoinc_Shop_Match_Exception.php';

@@ -145,17 +145,17 @@ final class OrderTermWireSpec
         $reply = [];
         try {
             if ($channel === 'ajax') {
-                // 1. The buyer picks a chip: the checkout posts it and the plugin records it in the session.
+                // 1. The buyer picks a chip: the checkout posts it and the plugin records it for this buyer.
                 $_POST = ['days' => (string) $selectedDays];
                 $GLOBALS['__twoinc_test_ajax_json'] = null;
                 WC_Twoinc_Payment_Terms::ajax_select_term();
                 $reply = (array) $GLOBALS['__twoinc_test_ajax_json'];
                 $_POST = [];
             } elseif ($channel === 'session') {
-                WC()->session->set(WC_Twoinc_Payment_Terms::SESSION_KEY, $selectedDays);
+                WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, $selectedDays);
             } else {
                 // The session has not caught up with the chip: the hidden field is the only signal on the submit.
-                WC()->session->set(WC_Twoinc_Payment_Terms::SESSION_KEY, $sessionTerm);
+                WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, $sessionTerm);
                 $_POST = [WC_Twoinc_Payment_Terms::SESSION_KEY => (string) $selectedDays];
             }
 
@@ -176,7 +176,7 @@ final class OrderTermWireSpec
         }
         TinyAssert::true(count($bodies) <= 1, 'at most one POST /v1/order reached the wire');
 
-        return [$reply, $bodies[0] ?? null, $order, $result, WC()->session->get(WC_Twoinc_Payment_Terms::SESSION_KEY)];
+        return [$reply, $bodies[0] ?? null, $order, $result, WC_Twoinc_Buyer_State::get(WC_Twoinc_Buyer_State::TERM)];
     }
 
     private static function testSelectedTermIsWhatTheOrderBodyCarries(): void
@@ -268,7 +268,7 @@ final class OrderTermWireSpec
         // An empty offered set is the submit's deliberate fail-open: no term is offered, so none can be unoffered.
         $emptyGateway = self::gateway('standard', []);
         WC()->session = new StubSession();
-        WC()->session->set(WC_Twoinc_Payment_Terms::SESSION_KEY, 45);
+        WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, 45);
         $_POST = [];
         TinyAssert::same(0, WC_Twoinc_Payment_Terms::get_unoffered_chosen_term($emptyGateway), 'with no term offered at all, a recorded 45 is not refused');
         $_POST = [WC_Twoinc_Payment_Terms::SESSION_KEY => '45'];

@@ -6536,6 +6536,8 @@ if (!class_exists('WC_Twoinc')) {
             if ($from === '' || $to === '' || $from === $to || (string) (int) $from === $from) {
                 return;
             }
+            // The term and the company they picked follow them too, as they did in the session (TWO-27633).
+            WC_Twoinc_Buyer_State::carry($from, $to);
             $verdicts = WC_Twoinc_Intent_Verdicts::read($from);
             if ($verdicts !== []) {
                 WC_Twoinc_Intent_Verdicts::write($to, $verdicts + WC_Twoinc_Intent_Verdicts::read($to));

@@ -494,9 +494,22 @@ class StubSession
         $this->has_session = (bool) $set;
     }
 
+    /** Every key set() was called with, in order: a checkout wc-ajax handler must leave this empty (TWO-27633). */
+    public $writes = [];
+
+    /** Each new session is a new shopper, so state kept per shopper outside the session starts empty too. */
+    private $customer_id;
+
+    private static $sessions = 0;
+
+    public function __construct()
+    {
+        $this->customer_id = 't_stubshopper' . (++self::$sessions);
+    }
+
     public function get_customer_id()
     {
-        return $GLOBALS['__twoinc_test_session_customer'] ?? 't_stubshopper';
+        return $GLOBALS['__twoinc_test_session_customer'] ?? $this->customer_id;
     }
 
     public function get($key, $default = null)
@@ -506,6 +519,7 @@ class StubSession
 
     public function set($key, $value)
     {
+        $this->writes[] = $key;
         $this->data[$key] = $value;
     }
 }
@@ -1610,7 +1624,7 @@ class StubIntentCart
     public function calculate_totals()
     {
         $this->calculated++;
-        $this->term_at_totals = WC()->session ? WC()->session->get('two_selected_term') : null;
+        $this->term_at_totals = WC_Twoinc_Payment_Terms::held_term() ?: null;
     }
 }
 
@@ -2332,6 +2346,7 @@ require WC_TWOINC_PLUGIN_PATH . 'class/WC_Twoinc_Helper.php';
 require WC_TWOINC_PLUGIN_PATH . 'class/WC_Twoinc_FX.php';
 require WC_TWOINC_PLUGIN_PATH . 'class/WC_Twoinc_Rate_Limiter.php';
 require WC_TWOINC_PLUGIN_PATH . 'class/WC_Twoinc_Intent_Verdicts.php';
+require WC_TWOINC_PLUGIN_PATH . 'class/WC_Twoinc_Buyer_State.php';
 require WC_TWOINC_PLUGIN_PATH . 'class/WC_Twoinc_Surcharge_Method_Exception.php';
 require WC_TWOINC_PLUGIN_PATH . 'class/WC_Twoinc_Order_Postprocessing_Exception.php';
 require WC_TWOINC_PLUGIN_PATH . 'class/WC_Twoinc_Shop_Match_Exception.php';

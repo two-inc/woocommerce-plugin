@@ -24,6 +24,7 @@
 if (!class_exists('WC_Twoinc_Payment_Terms')) {
     class WC_Twoinc_Payment_Terms
     {
+        /** The checkout field carrying the buyer's term. Named for where the term was once kept. */
         public const SESSION_KEY = 'two_selected_term';
 
         /**
@@ -37,6 +38,13 @@ if (!class_exists('WC_Twoinc_Payment_Terms')) {
          * @var string|null
          */
         private static $buyer_fee_id = null;
+
+        /**
+         * A term held for this request alone: the chip the order intent posts (TWO-27633).
+         *
+         * @var int|null
+         */
+        private static $request_term = null;
 
         /** Preferred default term, in days. */
         public const PREFERRED_DEFAULT_TERM = 30;
@@ -170,7 +178,7 @@ if (!class_exists('WC_Twoinc_Payment_Terms')) {
         }
 
         /**
-         * The buyer's current selection from the WC session, validated against
+         * The buyer's current selection (held_term()), validated against
          * the available set. A stale selection falls back to the default here
          * for display and pricing only: process_payment() refuses it first
          * (get_unoffered_chosen_term()), so an order is never booked on it.
@@ -181,13 +189,33 @@ if (!class_exists('WC_Twoinc_Payment_Terms')) {
             if (count($terms) === 0) {
                 return null;
             }
-            $session = function_exists('WC') ? (WC()->session ?? null) : null;
-            $selected = $session ? (int) $session->get(self::SESSION_KEY) : 0;
+            $selected = self::held_term();
             return in_array($selected, $terms, true) ? $selected : self::get_default_term($gateway);
         }
 
         /**
-         * Return the buyer's selection (storing it when a session exists), or
+         * The term this buyer selected, unvalidated, or 0. Kept apart from the WC session (WC_Twoinc_Buyer_State),
+         * because the select-term call that records it overlaps update_order_review (TWO-27633).
+         */
+        public static function held_term(): int
+        {
+            return (int) (self::$request_term ?? WC_Twoinc_Buyer_State::get(WC_Twoinc_Buyer_State::TERM));
+        }
+
+        /**
+         * The order intent's posted chip, for this request only: the intent recalculates the cart, and its fee
+         * line must follow the chip even before the select-term call lands. Nothing is recorded. A term the
+         * merchant does not offer is ignored.
+         */
+        public static function hold_term_for_request($gateway, int $days): void
+        {
+            if (in_array($days, self::get_available_terms($gateway), true)) {
+                self::$request_term = $days;
+            }
+        }
+
+        /**
+         * Return the buyer's selection (recorded when a session exists), or
          * null when the merchant does not offer that term: nothing is stored then. A term that is not
          * offered is refused, never replaced by the default, so the order is
          * not booked under a term the buyer did not choose.
@@ -198,9 +226,7 @@ if (!class_exists('WC_Twoinc_Payment_Terms')) {
             if (!in_array($days, self::get_available_terms($gateway), true)) {
                 return null;
             }
-            if (function_exists('WC') && (WC()->session ?? null)) {
-                WC()->session->set(self::SESSION_KEY, $days);
-            }
+            WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, $days);
             return $days;
         }
 
@@ -227,7 +253,7 @@ if (!class_exists('WC_Twoinc_Payment_Terms')) {
 
         /**
          * The term the buyer chose when the merchant does not offer it: the
-         * posted selection (the hidden checkout field) else the session's.
+         * posted selection (the hidden checkout field) else the held one.
          * Such a choice must be refused, never turned into the default. 0 when
          * the buyer never chose a term, when the choice is offered, or when
          * nothing is offered at all (the submit refuses that case first).
@@ -239,8 +265,7 @@ if (!class_exists('WC_Twoinc_Payment_Terms')) {
                 return 0;
             }
             $posted = isset($_POST[self::SESSION_KEY]) ? (int) $_POST[self::SESSION_KEY] : 0;
-            $session = function_exists('WC') ? (WC()->session ?? null) : null;
-            $chosen = $posted > 0 ? $posted : ($session ? (int) $session->get(self::SESSION_KEY) : 0);
+            $chosen = $posted > 0 ? $posted : self::held_term();
             return ($chosen > 0 && !in_array($chosen, $offered, true)) ? $chosen : 0;
         }
 
@@ -255,14 +280,10 @@ if (!class_exists('WC_Twoinc_Payment_Terms')) {
          */
         public static function recover_from_unoffered_refusal($gateway): void
         {
-            $session = function_exists('WC') ? (WC()->session ?? null) : null;
-            if (!$session) {
-                return;
-            }
             $offered = self::get_available_terms($gateway);
-            $stored = (int) $session->get(self::SESSION_KEY);
+            $stored = self::held_term();
             if ($stored > 0 && count($offered) > 0 && !in_array($stored, $offered, true)) {
-                $session->set(self::SESSION_KEY, null);
+                WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, null);
             }
         }
 
@@ -718,10 +739,10 @@ if (!class_exists('WC_Twoinc_Payment_Terms')) {
         /**
          * The ONE definition of the term this request is charged for: the
          * posted selection (the hidden checkout field, which is the only
-         * signal on a sessionless submit) else the session's. The cart fee,
+         * signal on a sessionless submit) else the held one. The cart fee,
          * the availability gate and the order payload all resolve it here, or
          * the buyer is charged one term's fee and booked on another — the
-         * hidden field follows a chip immediately while the session follows it
+         * hidden field follows a chip immediately while the held term follows it
          * a round trip later.
          */
         public static function resolve_charged_term($gateway): ?int
@@ -1302,7 +1323,7 @@ if (!class_exists('WC_Twoinc_Payment_Terms')) {
         }
 
         /**
-         * wc-ajax handler: persist the buyer's term selection in the session.
+         * wc-ajax handler: record the buyer's term selection, outside the WC session (TWO-27633).
          */
         public static function ajax_select_term(): void
         {
@@ -1358,6 +1379,7 @@ if (!class_exists('WC_Twoinc_Payment_Terms')) {
             self::$fx_failure_logged = false;
             self::$unquoted_terms = [];
             self::$surcharge_type_failure_logged = [];
+            self::$request_term = null;
         }
     }
 }

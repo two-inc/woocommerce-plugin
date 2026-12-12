@@ -15,6 +15,7 @@ require __DIR__ . '/OrderTermWireSpec.php';
 require __DIR__ . '/PendingRecoverySpec.php';
 require __DIR__ . '/BuyerPhoneSpec.php';
 require __DIR__ . '/StoreApiCompanySpec.php';
+require __DIR__ . '/WcAjaxSessionSpec.php';
 
 final class TinyAssert
 {
@@ -4213,7 +4214,7 @@ final class BrandConfigSpec
         foreach ($cases as [$expires_in, $expected, $description]) {
             self::clearIntentVerdicts();
             WC_Twoinc::record_order_intent_verdict('923456789', false);
-            $name = WC_Twoinc_Brand::prefixed_name('intent_verdicts_') . md5('t_stubshopper');
+            $name = WC_Twoinc_Brand::prefixed_name('intent_verdicts_') . md5(WC()->session->get_customer_id());
             $row = explode('|', (string) ($GLOBALS['__twoinc_test_options'][$name] ?? ''), 2);
             TinyAssert::same(['923456789' => false], json_decode($row[1] ?? '', true), "$description: the row was not written where expected");
             $GLOBALS['__twoinc_test_options'][$name] = ($expires_in === null ? '' : time() + $expires_in) . '|' . $row[1];
@@ -8595,7 +8596,7 @@ final class BrandConfigSpec
             WC_Twoinc_Payment_Terms::reset_fee_cache();
             WC()->session = new StubSession();
             WC()->session->set('chosen_payment_method', $gateway->id);
-            WC()->session->set(WC_Twoinc_Payment_Terms::SESSION_KEY, 30);
+            WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, 30);
             WC()->customer = new StubCustomer('NO');
             $_POST[WC_Twoinc_Payment_Terms::SESSION_KEY] = '60';
 
@@ -12149,7 +12150,7 @@ final class BrandConfigSpec
                 $GLOBALS['__twoinc_test_is_checkout'] = $context !== 'cart';
                 $gateway = self::quoteGateway($options, $responses);
                 WC()->session = new StubSession();
-                WC()->session->set(WC_Twoinc_Payment_Terms::SESSION_KEY, $term);
+                WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, $term);
                 WC()->customer = new StubCustomer('NO');
                 WC()->cart = new StubFeeCart();
                 WC()->cart->empty = $basket === 'empty';
@@ -12172,7 +12173,7 @@ final class BrandConfigSpec
             $gateway = self::quoteGateway($zero_grid, [new WP_Error()]);
             WC()->session = new StubSession();
             WC()->session->set('chosen_payment_method', $gateway->id);
-            WC()->session->set(WC_Twoinc_Payment_Terms::SESSION_KEY, 30);
+            WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, 30);
             self::withGatewayInstance($gateway, static function () {
                 WC_Twoinc_Payment_Terms::apply_cart_fee(new StubFeeCart());
             });
@@ -18890,7 +18891,7 @@ final class CaptureMemorySpec
     private static function testACaptureRememberedWithNoCountryReplaysNone(): void
     {
         self::liveCart();
-        WC()->session->set(WC_Twoinc_Checkout::CAPTURED_COMPANY_SESSION_KEY, self::CAPTURED);
+        WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::CAPTURED_COMPANY, self::CAPTURED);
 
         $rendered = self::bootstrap();
         TinyAssert::same(self::CAPTURED['company_id'], $rendered['company_id'], 'the number still reaches the browser');
@@ -20215,4 +20216,5 @@ OrderTermWireSpec::runAll();
 PendingRecoverySpec::runAll();
 BuyerPhoneSpec::runAll();
 StoreApiCompanySpec::runAll();
+WcAjaxSessionSpec::runAll();
 print("All tests passed.\n");

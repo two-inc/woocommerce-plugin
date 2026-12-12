@@ -1760,18 +1760,22 @@ final class OrderPostprocessingSpec
         $intent = json_encode(['buyer' => ['company' => ['country_prefix' => 'NO']]]);
         // [posted term, term the totals are calculated with, description]
         $cases = [
-            ['60', 60, 'a chip the session has not caught up with yet'],
-            ['45', 30, 'a term the merchant does not offer leaves the session alone'],
-            [null, 30, 'no posted term leaves the session alone'],
+            ['60', 60, 'a chip the held term has not caught up with yet'],
+            ['45', 30, 'a term the merchant does not offer leaves the held term alone'],
+            [null, 30, 'no posted term leaves the held term alone'],
         ];
         foreach ($cases as [$posted, $expected, $description]) {
             self::reset();
+            WC_Twoinc_Payment_Terms::reset_fee_cache();
             WC()->session = new StubSession();
-            WC()->session->set(WC_Twoinc_Payment_Terms::SESSION_KEY, 30);
+            WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, 30);
             $cart = new StubIntentCart();
             WC()->cart = $cart;
             self::driveIntent($gateway, array_filter(['intent' => $intent, WC_Twoinc_Payment_Terms::SESSION_KEY => $posted]));
             TinyAssert::same($expected, $cart->term_at_totals, $description);
+            // The posted chip is for the intent's own totals: the select-term call records the buyer's term (TWO-27633).
+            WC_Twoinc_Payment_Terms::reset_fee_cache();
+            TinyAssert::same(30, WC_Twoinc_Payment_Terms::held_term(), "$description: nothing is recorded");
         }
     }
 

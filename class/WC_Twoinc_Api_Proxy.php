@@ -174,10 +174,8 @@ if (!class_exists('WC_Twoinc_Api_Proxy')) {
                 return;
             }
             // The term chip posted with the intent, so the cart's surcharge fee can read it this request.
-            $term = (int) ($_POST[WC_Twoinc_Payment_Terms::SESSION_KEY] ?? 0);
-            if ($term > 0 && in_array($term, WC_Twoinc_Payment_Terms::get_available_terms($gateway), true)) {
-                WC_Twoinc_Payment_Terms::set_selected_term($gateway, $term);
-            }
+            $posted_term = (int) ($_POST[WC_Twoinc_Payment_Terms::SESSION_KEY] ?? 0);
+            WC_Twoinc_Payment_Terms::hold_term_for_request($gateway, $posted_term);
             // 5xx, not a 200 error: the browser reads a 200 as a decline and caches it (TWO-25657).
             try {
                 $order = WC_Twoinc_Helper::build_intent_order_from_cart();

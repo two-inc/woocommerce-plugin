@@ -60,8 +60,11 @@ WordPress and WooCommerce Best Practices
 - A template WooCommerce core loads has no such seam: replace it through `woocommerce_locate_template`, return any path you like, and record in its header the core version it was copied from.
 - Use WooCommerce's CRUD classes and data stores for managing custom data.
 - Extend existing data stores for custom functionality.
-- Use WooCommerce session handling for storing temporary data.
+- Use WooCommerce session handling for storing temporary data, except from a checkout wc-ajax handler.
 - Example: `WC()->session->set('your_key', 'your_value');`
+- A checkout wc-ajax handler never writes the session: WooCommerce writes the whole session back when such a request
+  ends, and a call that overlaps `update_order_review` puts back the old address. Keep per-buyer values in
+  `WC_Twoinc_Buyer_State`; `tests/unit/WcAjaxSessionSpec.php` fails on a session write from any registered handler.
 - If extending the REST API, follow WooCommerce's API structure and conventions.
 - Use proper authentication and permission checks.
 - Use WooCommerce's notice system for user-facing messages.
