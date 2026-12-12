@@ -8559,7 +8559,8 @@ final class BrandConfigSpec
      * the same term. The hidden checkout field follows a chip the
      * moment the buyer moves to it, while the session follows it a round trip
      * later, so a fee resolved from the session alone charges the term the
-     * buyer left.
+     * buyer left. The blocks checkout prices the order before its payment_data
+     * reaches $_POST, so its posted chip is held from the Store API request.
      */
     private static function testCartFeeAndOrderPayloadChargeTheSameTerm(): void
     {
@@ -8592,22 +8593,71 @@ final class BrandConfigSpec
             }
         };
 
-        self::withGatewayInstance($gateway, static function () use ($gateway) {
-            WC_Twoinc_Payment_Terms::reset_fee_cache();
-            WC()->session = new StubSession();
-            WC()->session->set('chosen_payment_method', $gateway->id);
-            WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, 30);
-            WC()->customer = new StubCustomer('NO');
-            $_POST[WC_Twoinc_Payment_Terms::TERM_FIELD] = '60';
+        $store_api_checkout = static function (array $payment_data) {
+            return new class ($payment_data) {
+                private array $payment_data;
 
-            WC_Twoinc_Payment_Terms::apply_cart_fee(new StubFeeCart());
-            $payload = WC_Twoinc_Payment_Terms::get_order_payload_terms($gateway, new StubOrder());
+                public function __construct(array $payment_data)
+                {
+                    $this->payment_data = $payment_data;
+                }
 
-            TinyAssert::same([60], $gateway->quoted_terms, 'the cart fee must be quoted for the posted term');
-            TinyAssert::same(60, $payload['terms']['duration_days'], 'the order must be booked on the posted term');
-        });
+                public function get_method(): string
+                {
+                    return 'POST';
+                }
 
-        unset($_POST[WC_Twoinc_Payment_Terms::TERM_FIELD]);
+                public function get_route(): string
+                {
+                    return '/wc/store/v1/checkout';
+                }
+
+                public function get_param($key)
+                {
+                    return $key === 'payment_data' ? $this->payment_data : null;
+                }
+            };
+        };
+
+        // [term held for the buyer, classic form post, Store API payment_data, description]
+        $cases = [
+            [30, '60', null, 'a classic submit posting 60 over a held 30'],
+            [null, null, [['key' => WC_Twoinc_Payment_Terms::TERM_FIELD, 'value' => '60']], 'a blocks submit whose payment_data posts 60 with nothing held'],
+        ];
+        $saved_post = $_POST;
+        $saved_transients = $GLOBALS['__twoinc_test_transients'] ?? [];
+        foreach ($cases as [$held, $form_term, $payment_data, $description]) {
+            $gateway->quoted_terms = [];
+            $GLOBALS['__twoinc_test_transients'] = []; // each case must reach the pricing call, not the last case's quote
+            self::withGatewayInstance($gateway, static function () use ($gateway, $held, $form_term, $payment_data, $store_api_checkout, $description) {
+                WC_Twoinc_Payment_Terms::reset_fee_cache();
+                WC()->session = new StubSession();
+                WC()->session->set('chosen_payment_method', $gateway->id);
+                if ($held !== null) {
+                    WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, $held);
+                }
+                WC()->customer = new StubCustomer('NO');
+                if ($form_term !== null) {
+                    $_POST[WC_Twoinc_Payment_Terms::TERM_FIELD] = $form_term;
+                }
+                if ($payment_data !== null) {
+                    $passed = WC_Twoinc_Payment_Terms::hold_store_api_checkout_term(null, null, $store_api_checkout($payment_data));
+                    TinyAssert::same(null, $passed, "the Store API response must pass through: {$description}");
+                }
+
+                // The route prices the cart first; only then does WooCommerce put payment_data in $_POST for process_payment.
+                WC_Twoinc_Payment_Terms::apply_cart_fee(new StubFeeCart());
+                if ($payment_data !== null) {
+                    $_POST = array_column($payment_data, 'value', 'key');
+                }
+                $payload = WC_Twoinc_Payment_Terms::get_order_payload_terms($gateway, new StubOrder());
+
+                TinyAssert::same([60], $gateway->quoted_terms, "the cart fee must be quoted for the posted term: {$description}");
+                TinyAssert::same(60, $payload['terms']['duration_days'], "the order must be booked on the posted term: {$description}");
+            });
+            $_POST = $saved_post;
+        }
+        $GLOBALS['__twoinc_test_transients'] = $saved_transients;
     }
 
     /**

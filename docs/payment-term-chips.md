@@ -71,8 +71,10 @@ description: "Keyboard, naming and commit behaviour of the payment-term chip rad
   session. `tests/unit/WcAjaxSessionSpec.php` runs every wc-ajax handler.
 - **Both checkouts post the term with the order.** The classic form carries the
   hidden field; the block checkout sends it in the Store API payment data
-  (`captured()` in `blocks-checkout.js`). The block checkout prices the fee
-  before that, from the held term.
+  (`captured()` in `blocks-checkout.js`). The fee and the order both follow
+  the posted term. The Store API route prices the cart before payment data
+  reaches the gateway, so `hold_store_api_checkout_term` reads it from the
+  request first. The held term only drives the displayed total.
 - **Selection follows focus, so the commit is coalesced.** Each committed change
   costs a selection post, a full checkout update and a fresh fee quote, and an arrow
   sweep crosses every chip on the way. The arrow keys update the chips and the hidden

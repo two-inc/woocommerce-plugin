@@ -12,9 +12,9 @@ if (!class_exists('WC_Twoinc_Buyer_State')) {
      *
      * A transient, unlike the intent verdicts (WC_Twoinc_Intent_Verdicts), whose loss would let a declined company
      * through. Losing one of these to a cache eviction costs less: the company replay only saves a re-pick, and both
-     * checkouts post the chosen term with the order. The classic checkout prices the fee from that posted term at
-     * submit. The block checkout prices it earlier, from the term held here, so after a loss its order carries the
-     * chosen term with the default term's fee.
+     * checkouts post the chosen term with the order, and both price the order's fee from that posted term
+     * (WC_Twoinc_Payment_Terms::hold_store_api_checkout_term for the block checkout). After a loss only the
+     * displayed total falls back to the default term until the buyer picks again.
      */
     class WC_Twoinc_Buyer_State
     {

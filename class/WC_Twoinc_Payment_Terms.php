@@ -215,6 +215,27 @@ if (!class_exists('WC_Twoinc_Payment_Terms')) {
         }
 
         /**
+         * Holds the blocks checkout's posted chip for its place-order request. The Store API checkout route
+         * prices the cart before it hands payment_data to the gateway, so the fee would otherwise follow the
+         * buyer's recorded term while the order is booked on the posted one. Hooked on
+         * rest_request_before_callbacks, which runs before every route callback; the response passes through.
+         */
+        public static function hold_store_api_checkout_term($response, $handler, $request)
+        {
+            if (!is_object($request) || !method_exists($request, 'get_route') || $request->get_method() !== 'POST'
+                || !preg_match('#^/wc/store(/v\d+)?/checkout$#', (string) $request->get_route())) {
+                return $response;
+            }
+            $gateway = WC_Twoinc::get_instance();
+            foreach ((array) $request->get_param('payment_data') as $item) {
+                if ($gateway && is_array($item) && ($item['key'] ?? null) === self::TERM_FIELD) {
+                    self::hold_term_for_request($gateway, (int) ($item['value'] ?? 0));
+                }
+            }
+            return $response;
+        }
+
+        /**
          * Return the buyer's selection (recorded when a session exists), or
          * null when the merchant does not offer that term: nothing is stored then. A term that is not
          * offered is refused, never replaced by the default, so the order is
