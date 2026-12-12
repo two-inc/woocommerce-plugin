@@ -219,11 +219,12 @@ if (!class_exists('WC_Twoinc_Payment_Terms')) {
          * prices the cart before it hands payment_data to the gateway, so the fee would otherwise follow the
          * buyer's recorded term while the order is booked on the posted one. Hooked on
          * rest_request_before_callbacks, which runs before every route callback; the response passes through.
+         * WordPress matches routes case-insensitively, so the route test does too.
          */
         public static function hold_store_api_checkout_term($response, $handler, $request)
         {
             if (!is_object($request) || !method_exists($request, 'get_route') || $request->get_method() !== 'POST'
-                || !preg_match('#^/wc/store(/v\d+)?/checkout$#', (string) $request->get_route())) {
+                || !preg_match('#^/wc/store(/v\d+)?/checkout$#i', (string) $request->get_route())) {
                 return $response;
             }
             $gateway = WC_Twoinc::get_instance();

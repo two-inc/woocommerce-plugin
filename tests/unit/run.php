@@ -8593,12 +8593,14 @@ final class BrandConfigSpec
             }
         };
 
-        $store_api_checkout = static function (array $payment_data) {
-            return new class ($payment_data) {
+        $store_api_checkout = static function (string $route, array $payment_data) {
+            return new class ($route, $payment_data) {
+                private string $route;
                 private array $payment_data;
 
-                public function __construct(array $payment_data)
+                public function __construct(string $route, array $payment_data)
                 {
+                    $this->route = $route;
                     $this->payment_data = $payment_data;
                 }
 
@@ -8609,7 +8611,7 @@ final class BrandConfigSpec
 
                 public function get_route(): string
                 {
-                    return '/wc/store/v1/checkout';
+                    return $this->route;
                 }
 
                 public function get_param($key)
@@ -8619,17 +8621,19 @@ final class BrandConfigSpec
             };
         };
 
-        // [term held for the buyer, classic form post, Store API payment_data, description]
+        $posts_60 = [['key' => WC_Twoinc_Payment_Terms::TERM_FIELD, 'value' => '60']];
+        // [term held for the buyer, classic form post, Store API route, its payment_data, description]
         $cases = [
-            [30, '60', null, 'a classic submit posting 60 over a held 30'],
-            [null, null, [['key' => WC_Twoinc_Payment_Terms::TERM_FIELD, 'value' => '60']], 'a blocks submit whose payment_data posts 60 with nothing held'],
+            [30, '60', null, null, 'a classic submit posting 60 over a held 30'],
+            [30, null, '/wc/store/v1/checkout', $posts_60, 'a blocks submit whose payment_data posts 60 over a held 30'],
+            [30, null, '/wc/store/v1/Checkout', $posts_60, 'a blocks submit to the route in other letter case, which WordPress also serves'],
         ];
         $saved_post = $_POST;
         $saved_transients = $GLOBALS['__twoinc_test_transients'] ?? [];
-        foreach ($cases as [$held, $form_term, $payment_data, $description]) {
+        foreach ($cases as [$held, $form_term, $route, $payment_data, $description]) {
             $gateway->quoted_terms = [];
             $GLOBALS['__twoinc_test_transients'] = []; // each case must reach the pricing call, not the last case's quote
-            self::withGatewayInstance($gateway, static function () use ($gateway, $held, $form_term, $payment_data, $store_api_checkout, $description) {
+            self::withGatewayInstance($gateway, static function () use ($gateway, $held, $form_term, $route, $payment_data, $store_api_checkout, $description) {
                 WC_Twoinc_Payment_Terms::reset_fee_cache();
                 WC()->session = new StubSession();
                 WC()->session->set('chosen_payment_method', $gateway->id);
@@ -8641,7 +8645,7 @@ final class BrandConfigSpec
                     $_POST[WC_Twoinc_Payment_Terms::TERM_FIELD] = $form_term;
                 }
                 if ($payment_data !== null) {
-                    $passed = WC_Twoinc_Payment_Terms::hold_store_api_checkout_term(null, null, $store_api_checkout($payment_data));
+                    $passed = WC_Twoinc_Payment_Terms::hold_store_api_checkout_term(null, null, $store_api_checkout($route, $payment_data));
                     TinyAssert::same(null, $passed, "the Store API response must pass through: {$description}");
                 }
 

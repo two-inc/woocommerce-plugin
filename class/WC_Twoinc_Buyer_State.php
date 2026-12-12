@@ -67,9 +67,15 @@ if (!class_exists('WC_Twoinc_Buyer_State')) {
                 return;
             }
             $key = self::key($name, (string) $session->get_customer_id());
-            if ($key !== '') {
-                set_transient($key, $value ?? self::FORGOTTEN, self::ttl());
+            if ($key === '') {
+                return;
             }
+            if ($value === null && $session->get(self::LEGACY_SESSION_KEYS[$name], null) === null) {
+                // Nothing the legacy read could bring back, so no marker is needed.
+                delete_transient($key);
+                return;
+            }
+            set_transient($key, $value ?? self::FORGOTTEN, self::ttl());
         }
 
         /**
@@ -139,14 +145,32 @@ if (!class_exists('WC_Twoinc_Buyer_State')) {
         }
 
         /**
+         * Whether the browser sent the cookie of the session WooCommerce has loaded. Without one, WooCommerce keeps
+         * an account's own session at login. After logout the old cookie is still in the request while the session
+         * has moved to a new id. A session handler with no cookie is taken at its word.
+         *
+         * @param object|null $session Defaults to the current WooCommerce session.
+         */
+        public static function has_session_cookie($session = null): bool
+        {
+            $session = $session ?? (function_exists('WC') ? (WC()->session ?? null) : null);
+            if (!$session) {
+                return false;
+            }
+            if (!method_exists($session, 'get_session_cookie')) {
+                return true;
+            }
+            $cookie = $session->get_session_cookie();
+            return is_array($cookie) && (string) ($cookie[0] ?? '') === (string) $session->get_customer_id();
+        }
+
+        /**
          * A signed-in user, or a guest whose session cookie WooCommerce accepted. Any cookie of the right name
          * makes has_session() true, so a junk one would otherwise get rows written under a throwaway id.
          */
         private static function has_real_session($session): bool
         {
-            return is_user_logged_in()
-                || !method_exists($session, 'get_session_cookie')
-                || $session->get_session_cookie() !== false;
+            return is_user_logged_in() || self::has_session_cookie($session);
         }
 
         private static function key(string $name, string $customer_id): string

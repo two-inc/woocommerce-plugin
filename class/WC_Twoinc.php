@@ -6550,12 +6550,14 @@ if (!class_exists('WC_Twoinc')) {
         /**
          * The same from the session's current id, while the session still holds the guest
          * id: woocommerce_created_customer passes the new user's id, wp_login the login name
-         * and then the user. These fire first, so they replace the account's term and company
-         * pick with the guest's, as WooCommerce replaces the account's session.
+         * and then the user. These fire first. When the browser has a guest session cookie, they
+         * replace the account's term and company pick with the guest's, as WooCommerce replaces
+         * the account's session. Without one, WooCommerce keeps the account's session, and so do they.
          */
         public static function carry_session_guest_state_to($user_id, $user = null): void
         {
-            self::carry_guest_state(self::session_customer_id(), is_object($user) && isset($user->ID) ? $user->ID : $user_id, true);
+            $to = is_object($user) && isset($user->ID) ? $user->ID : $user_id;
+            self::carry_guest_state(self::session_customer_id(), $to, WC_Twoinc_Buyer_State::has_session_cookie());
         }
 
         /** @return bool|null Null = no answer, never a decline. */

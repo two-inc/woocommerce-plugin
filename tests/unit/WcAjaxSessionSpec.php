@@ -91,21 +91,25 @@ final class WcAjaxSessionSpec
     /** TWO-27633: remove with the legacy session read, one release after it ships. */
     private static function testValuesHeldInTheSessionBeforeTheUpgradeAreReadNotWritten(): void
     {
-        // [held since the upgrade, then forgotten, what is read, description]
+        // [the session holds 60 from before the upgrade, held since, then forgotten, what is read, anything left
+        //  in the transients, description]
         $cases = [
-            [null, false, 60, 'a term only the session holds is read from it'],
-            [30, false, 30, 'a term held since the upgrade wins'],
-            [null, true, null, 'a forgotten term is not read back from the session'],
+            [true, null, false, 60, false, 'a term only the session holds is read from it'],
+            [true, 30, false, 30, true, 'a term held since the upgrade wins'],
+            [true, null, true, null, true, 'a forgotten term is not read back from the session'],
+            [false, 30, true, null, false, 'forgetting a term the session never held leaves nothing behind'],
         ];
         $saved = WC()->session ?? null;
         try {
-            foreach ($cases as [$held, $forgotten, $expected, $description]) {
+            foreach ($cases as [$legacy, $held, $forgotten, $expected, $left, $description]) {
                 $GLOBALS['__twoinc_test_transients'] = [];
                 $session = new StubSession();
                 WC()->session = $session;
-                (function () {
-                    $this->data['two_selected_term'] = 60;
-                })->call($session);
+                if ($legacy) {
+                    (function () {
+                        $this->data['two_selected_term'] = 60;
+                    })->call($session);
+                }
                 if ($held !== null) {
                     WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, $held);
                 }
@@ -114,6 +118,7 @@ final class WcAjaxSessionSpec
                 }
                 TinyAssert::same($expected, WC_Twoinc_Buyer_State::get(WC_Twoinc_Buyer_State::TERM), $description);
                 TinyAssert::same([], $session->writes, "$description: the session is only read");
+                TinyAssert::same($left, $GLOBALS['__twoinc_test_transients'] !== [], "$description: what is left behind");
             }
         } finally {
             WC()->session = $saved;
@@ -121,8 +126,9 @@ final class WcAjaxSessionSpec
     }
 
     /**
-     * WooCommerce replaces an account's session with the guest's at login and ends it at logout, and the term and
-     * company pick went with it. The login hooks fire before the session migration, which then moves only.
+     * When the browser has a guest session, WooCommerce replaces an account's session with it at login. It ends the
+     * session at logout, and the term and company pick went with it. The login hooks fire before the session
+     * migration, which then moves only. A login with no session cookie keeps the account's own session.
      */
     private static function testTheTermAndCompanyFollowTheSessionThroughLoginAndLogout(): void
     {
@@ -138,6 +144,7 @@ final class WcAjaxSessionSpec
         $cases = [
             [$guest, $user, ['login'], $guest, 'a guest who logs in brings their picks'],
             [$none, $user, ['login'], $none, 'a guest with no picks logs in: the account keeps none, as its session went'],
+            [$guest, $user, ['login without a cookie'], $user, "a login with no session cookie keeps the account's picks, as WooCommerce keeps its session"],
             [$guest, $user, ['login', 'migrate'], $guest, 'the session migration after a login keeps what the login moved'],
             [$none, $user, ['migrate'], $user, 'the session migration alone only moves'],
             [$none, $user, ['logout'], $none, 'logging out drops the term and the company pick'],
@@ -153,6 +160,11 @@ final class WcAjaxSessionSpec
                 foreach ($steps as $step) {
                     if ($step === 'login') {
                         $GLOBALS['__twoinc_test_session_customer'] = self::GUEST;
+                        WC()->session = self::sessionWithCookie([self::GUEST, 0, 0, 'hash']);
+                        WC_Twoinc::carry_session_guest_state_to(self::USER);
+                    } elseif ($step === 'login without a cookie') {
+                        $GLOBALS['__twoinc_test_session_customer'] = 't_fresh';
+                        WC()->session = self::sessionWithCookie(false);
                         WC_Twoinc::carry_session_guest_state_to(self::USER);
                     } elseif ($step === 'migrate') {
                         WC_Twoinc::carry_guest_state(self::GUEST, self::USER);
@@ -205,34 +217,42 @@ final class WcAjaxSessionSpec
         $cases = [
             [false, ['t_issued', 0, 0, 'hash'], true, 'a guest whose cookie WooCommerce issued'],
             [false, false, false, 'a cookie WooCommerce did not issue'],
+            [false, ['t_before_logout', 0, 0, 'hash'], false, 'the cookie of a session WooCommerce has replaced, as at logout'],
             [true, false, true, 'a signed-in user, who needs no cookie'],
         ];
         $saved = WC()->session ?? null;
         try {
+            $GLOBALS['__twoinc_test_session_customer'] = 't_issued';
             foreach ($cases as [$logged_in, $cookie, $kept, $description]) {
                 $GLOBALS['__twoinc_test_transients'] = [];
                 $GLOBALS['__twoinc_test_logged_in'] = $logged_in;
-                WC()->session = new class ($cookie) extends StubSession {
-                    private $cookie;
-
-                    public function __construct($cookie)
-                    {
-                        parent::__construct();
-                        $this->cookie = $cookie;
-                    }
-
-                    public function get_session_cookie()
-                    {
-                        return $this->cookie;
-                    }
-                };
+                WC()->session = self::sessionWithCookie($cookie);
                 WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, 60);
                 TinyAssert::same($kept, $GLOBALS['__twoinc_test_transients'] !== [], $description);
             }
         } finally {
-            unset($GLOBALS['__twoinc_test_logged_in']);
+            unset($GLOBALS['__twoinc_test_logged_in'], $GLOBALS['__twoinc_test_session_customer']);
             WC()->session = $saved;
         }
+    }
+
+    /** A session whose browser sent $cookie, as WooCommerce reads it back: false when it accepted none. */
+    private static function sessionWithCookie($cookie): StubSession
+    {
+        return new class ($cookie) extends StubSession {
+            private $cookie;
+
+            public function __construct($cookie)
+            {
+                parent::__construct();
+                $this->cookie = $cookie;
+            }
+
+            public function get_session_cookie()
+            {
+                return $this->cookie;
+            }
+        };
     }
 
     private static function testUninstallDeletesThemWhateverWooCommerceIsDoing(): void
