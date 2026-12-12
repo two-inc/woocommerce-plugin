@@ -494,7 +494,10 @@ class StubSession
         $this->has_session = (bool) $set;
     }
 
-    /** Every key set() was called with, in order: a checkout wc-ajax handler must leave this empty (TWO-27633). */
+    /**
+     * Every key set(), __set() or __unset() was called with, in order: each marks a WooCommerce session for
+     * saving, so a checkout wc-ajax handler must leave this empty (TWO-27633).
+     */
     public $writes = [];
 
     /** Each new session is a new shopper, so state kept per shopper outside the session starts empty too. */
@@ -522,6 +525,38 @@ class StubSession
         $this->writes[] = $key;
         $this->data[$key] = $value;
     }
+
+    // WC_Session's magic accessors: the setters mark the session for saving as set() does.
+    public function __get($key)
+    {
+        return $this->get($key);
+    }
+
+    public function __isset($key)
+    {
+        return isset($this->data[$key]);
+    }
+
+    public function __set($key, $value)
+    {
+        $this->set($key, $value);
+    }
+
+    public function __unset($key)
+    {
+        $this->writes[] = $key;
+        unset($this->data[$key]);
+    }
+
+    /** What WooCommerce hooks to shutdown at priority 20; the spec checks a wc-ajax handler unhooks it. */
+    public function save_data()
+    {
+    }
+}
+
+function is_user_logged_in()
+{
+    return !empty($GLOBALS['__twoinc_test_logged_in']);
 }
 
 /**
@@ -1805,6 +1840,7 @@ function get_current_user_id()
 function set_transient($key, $value, $expiration = 0)
 {
     $GLOBALS['__twoinc_test_transients'][$key] = $value;
+    $GLOBALS['__twoinc_test_transient_ttls'][$key] = $expiration;
     return true;
 }
 

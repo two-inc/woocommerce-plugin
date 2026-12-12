@@ -659,6 +659,7 @@ if (!class_exists('WC_Twoinc_Checkout')) {
 
         public static function ajax_remember_company(): void
         {
+            WC_Twoinc_Buyer_State::leave_session_unsaved();
             if (!check_ajax_referer('twoinc_checkout', 'csrf_token', false)) {
                 wp_send_json_error('Invalid security token');
                 return;

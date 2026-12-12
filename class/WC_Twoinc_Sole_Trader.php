@@ -221,6 +221,7 @@ if (!class_exists('WC_Twoinc_Sole_Trader')) {
          */
         public static function ajax_availability(): void
         {
+            WC_Twoinc_Buyer_State::leave_session_unsaved();
             if (!check_ajax_referer('twoinc_checkout', 'csrf_token', false)) {
                 self::log_refusal('availability check', 'invalid or expired checkout security token');
                 wp_send_json_error('Invalid security token');
@@ -254,6 +255,7 @@ if (!class_exists('WC_Twoinc_Sole_Trader')) {
          */
         public static function ajax_tokens(): void
         {
+            WC_Twoinc_Buyer_State::leave_session_unsaved();
             if (!check_ajax_referer('twoinc_checkout', 'csrf_token', false)) {
                 self::log_refusal('token mint', 'invalid or expired checkout security token');
                 wp_send_json_error('Invalid security token');

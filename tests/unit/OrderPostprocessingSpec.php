@@ -1771,7 +1771,7 @@ final class OrderPostprocessingSpec
             WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, 30);
             $cart = new StubIntentCart();
             WC()->cart = $cart;
-            self::driveIntent($gateway, array_filter(['intent' => $intent, WC_Twoinc_Payment_Terms::SESSION_KEY => $posted]));
+            self::driveIntent($gateway, array_filter(['intent' => $intent, WC_Twoinc_Payment_Terms::TERM_FIELD => $posted]));
             TinyAssert::same($expected, $cart->term_at_totals, $description);
             // The posted chip is for the intent's own totals: the select-term call records the buyer's term (TWO-27633).
             WC_Twoinc_Payment_Terms::reset_fee_cache();

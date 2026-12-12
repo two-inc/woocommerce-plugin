@@ -1161,7 +1161,7 @@ final class BrandConfigSpec
             putenv($var);
         }
         $GLOBALS['__twoinc_test_options'] = [];
-        unset($_POST[WC_Twoinc_Payment_Terms::SESSION_KEY]);
+        unset($_POST[WC_Twoinc_Payment_Terms::TERM_FIELD]);
         WC_Twoinc_Payment_Terms::reset_fee_cache();
         WC_Twoinc_Sole_Trader::reset_cache();
         WC_Twoinc::reset_merchant_record_memo();
@@ -4098,9 +4098,9 @@ final class BrandConfigSpec
     {
         $source = (string) file_get_contents(dirname(__DIR__, 2) . '/tillit-payment-gateway.php');
         $registrations = [
-            'woocommerce_guest_session_to_user_id' => [['WC_Twoinc', 'carry_intent_verdicts'], 2, "add_action('woocommerce_guest_session_to_user_id', ['WC_Twoinc', 'carry_intent_verdicts'], 10, 2);"],
-            'woocommerce_created_customer' => [['WC_Twoinc', 'carry_session_intent_verdicts_to'], 1, "add_action('woocommerce_created_customer', ['WC_Twoinc', 'carry_session_intent_verdicts_to']);"],
-            'wp_login' => [['WC_Twoinc', 'carry_session_intent_verdicts_to'], 2, "add_action('wp_login', ['WC_Twoinc', 'carry_session_intent_verdicts_to'], 10, 2);"],
+            'woocommerce_guest_session_to_user_id' => [['WC_Twoinc', 'carry_guest_state'], 2, "add_action('woocommerce_guest_session_to_user_id', ['WC_Twoinc', 'carry_guest_state'], 10, 2);"],
+            'woocommerce_created_customer' => [['WC_Twoinc', 'carry_session_guest_state_to'], 1, "add_action('woocommerce_created_customer', ['WC_Twoinc', 'carry_session_guest_state_to']);"],
+            'wp_login' => [['WC_Twoinc', 'carry_session_guest_state_to'], 2, "add_action('wp_login', ['WC_Twoinc', 'carry_session_guest_state_to'], 10, 2);"],
         ];
         foreach ($registrations as $hook => [$callback, $accepted_args, $line]) {
             add_action($hook, $callback, 10, $accepted_args);
@@ -8598,7 +8598,7 @@ final class BrandConfigSpec
             WC()->session->set('chosen_payment_method', $gateway->id);
             WC_Twoinc_Buyer_State::set(WC_Twoinc_Buyer_State::TERM, 30);
             WC()->customer = new StubCustomer('NO');
-            $_POST[WC_Twoinc_Payment_Terms::SESSION_KEY] = '60';
+            $_POST[WC_Twoinc_Payment_Terms::TERM_FIELD] = '60';
 
             WC_Twoinc_Payment_Terms::apply_cart_fee(new StubFeeCart());
             $payload = WC_Twoinc_Payment_Terms::get_order_payload_terms($gateway, new StubOrder());
@@ -8607,7 +8607,7 @@ final class BrandConfigSpec
             TinyAssert::same(60, $payload['terms']['duration_days'], 'the order must be booked on the posted term');
         });
 
-        unset($_POST[WC_Twoinc_Payment_Terms::SESSION_KEY]);
+        unset($_POST[WC_Twoinc_Payment_Terms::TERM_FIELD]);
     }
 
     /**
@@ -8699,7 +8699,7 @@ final class BrandConfigSpec
     private static function testOrderPayloadCarriesSelectedTermOnly(): void
     {
         $gateway = self::termsGateway(['payment_terms_days' => ['14', '30', '60', '90']]);
-        $_POST[WC_Twoinc_Payment_Terms::SESSION_KEY] = '60';
+        $_POST[WC_Twoinc_Payment_Terms::TERM_FIELD] = '60';
 
         $payment_terms = WC_Twoinc_Payment_Terms::get_order_payload_terms($gateway, new StubOrder());
         $body = WC_Twoinc_Helper::compose_twoinc_order(
@@ -8727,7 +8727,7 @@ final class BrandConfigSpec
     private static function testPaymentTermsInvalidPostFallsBackToDefault(): void
     {
         $gateway = self::termsGateway(['payment_terms_days' => ['30', '60'], 'default_payment_term' => '30']);
-        $_POST[WC_Twoinc_Payment_Terms::SESSION_KEY] = '17';
+        $_POST[WC_Twoinc_Payment_Terms::TERM_FIELD] = '17';
 
         $payment_terms = WC_Twoinc_Payment_Terms::get_order_payload_terms($gateway, new StubOrder());
         TinyAssert::same(30, $payment_terms['terms']['duration_days']);
@@ -13567,7 +13567,7 @@ final class BrandConfigSpec
         };
 
         $html = $gateway->build_payment_description();
-        $input = strpos($html, WC_Twoinc_Payment_Terms::SESSION_KEY);
+        $input = strpos($html, WC_Twoinc_Payment_Terms::TERM_FIELD);
         $chips = strpos($html, 'twoinc-term-chips');
 
         TinyAssert::true($input !== false, 'server-rendered term input missing');

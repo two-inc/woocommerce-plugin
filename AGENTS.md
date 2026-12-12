@@ -62,9 +62,11 @@ WordPress and WooCommerce Best Practices
 - Extend existing data stores for custom functionality.
 - Use WooCommerce session handling for storing temporary data, except from a checkout wc-ajax handler.
 - Example: `WC()->session->set('your_key', 'your_value');`
-- A checkout wc-ajax handler never writes the session: WooCommerce writes the whole session back when such a request
-  ends, and a call that overlaps `update_order_review` puts back the old address. Keep per-buyer values in
-  `WC_Twoinc_Buyer_State`; `tests/unit/WcAjaxSessionSpec.php` fails on a session write from any registered handler.
+- A checkout wc-ajax handler never writes or saves the session: WooCommerce writes the whole session back when such a
+  request ends, and a call that overlaps `update_order_review` puts back the old address. Call
+  `WC_Twoinc_Buyer_State::leave_session_unsaved()` first and keep per-buyer values in `WC_Twoinc_Buyer_State`.
+  `tests/unit/WcAjaxSessionSpec.php` runs every `wc_ajax_` registration in the plugin file and `class/`, and fails on
+  a session write, a session left to save, or a registration it cannot resolve to a class method.
 - If extending the REST API, follow WooCommerce's API structure and conventions.
 - Use proper authentication and permission checks.
 - Use WooCommerce's notice system for user-facing messages.

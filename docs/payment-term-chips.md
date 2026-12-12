@@ -64,11 +64,15 @@ description: "Keyboard, naming and commit behaviour of the payment-term chip rad
   buyer moves to it while the held term follows a round trip later, so a fee
   resolved from the held term alone charges the term the buyer left while the
   order is booked on the one they chose.
-- **The selection post never writes the WooCommerce session.** It overlaps
-  `update_order_review`, and a session write would put back the address that
-  update has just saved. The held term lives in `WC_Twoinc_Buyer_State`, a
-  transient per session customer id. A spec runs every registered wc-ajax handler
-  and fails on any session write.
+- **The selection post never writes or saves the WooCommerce session.** It
+  overlaps `update_order_review`, and a session save would put back the address
+  that update has just saved. The held term lives in `WC_Twoinc_Buyer_State`, a
+  transient per session customer id that lasts as long as WooCommerce keeps the
+  session. `tests/unit/WcAjaxSessionSpec.php` runs every wc-ajax handler.
+- **Both checkouts post the term with the order.** The classic form carries the
+  hidden field; the block checkout sends it in the Store API payment data
+  (`captured()` in `blocks-checkout.js`). The block checkout prices the fee
+  before that, from the held term.
 - **Selection follows focus, so the commit is coalesced.** Each committed change
   costs a selection post, a full checkout update and a fresh fee quote, and an arrow
   sweep crosses every chip on the way. The arrow keys update the chips and the hidden

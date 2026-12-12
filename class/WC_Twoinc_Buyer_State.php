@@ -10,60 +10,143 @@ if (!class_exists('WC_Twoinc_Buyer_State')) {
      * overlaps update_order_review can then put back the address the buyer has just changed, and the order intent
      * prices the cart for the old country (TWO-26173). A transient holds its one value and writes nothing else.
      *
-     * A lost value costs the buyer a re-pick, never a wrong order: the order is composed from the posted checkout
-     * fields.
+     * A transient, unlike the intent verdicts (WC_Twoinc_Intent_Verdicts), whose loss would let a declined company
+     * through. Losing one of these to a cache eviction costs less: the company replay only saves a re-pick, and both
+     * checkouts post the chosen term with the order. The classic checkout prices the fee from that posted term at
+     * submit. The block checkout prices it earlier, from the term held here, so after a loss its order carries the
+     * chosen term with the default term's fee.
      */
     class WC_Twoinc_Buyer_State
     {
         public const TERM = 'selected_term';
         public const CAPTURED_COMPANY = 'captured_company';
 
-        /** A guest session's default lifetime, which is how long the session held these before TWO-27633. */
-        private const TTL = 2 * 24 * 60 * 60;
+        /**
+         * The session keys these were held under before TWO-27633, read when nothing is held here.
+         * TWO-27633: remove one release after it ships, with FORGOTTEN.
+         */
+        private const LEGACY_SESSION_KEYS = [self::TERM => 'two_selected_term', self::CAPTURED_COMPANY => 'twoinc_captured_company'];
+
+        /** Held in place of a forgotten value, so the legacy session read cannot bring it back. */
+        private const FORGOTTEN = '';
+
+        /**
+         * A checkout wc-ajax handler calls this first. Its request can overlap update_order_review, and saving the
+         * session as it ends would put back the address that update has just saved (TWO-26173). WooCommerce hooks
+         * the save to shutdown at priority 20.
+         */
+        public static function leave_session_unsaved(): void
+        {
+            $session = function_exists('WC') ? (WC()->session ?? null) : null;
+            if ($session) {
+                remove_action('shutdown', [$session, 'save_data'], 20);
+            }
+        }
 
         /** @return mixed|null Null when nothing is held, or when the browser has no WooCommerce session. */
         public static function get(string $name)
         {
-            $key = self::key($name, self::customer_id());
-            $value = $key === '' ? false : get_transient($key);
-            return $value === false ? null : $value;
+            $session = self::session();
+            $key = $session ? self::key($name, (string) $session->get_customer_id()) : '';
+            if ($key === '') {
+                return null;
+            }
+            $value = get_transient($key);
+            if ($value === false) {
+                // WC_Session::get() only reads: it never marks the session for saving.
+                $value = $session->get(self::LEGACY_SESSION_KEYS[$name], null);
+            }
+            return $value === self::FORGOTTEN ? null : $value;
         }
 
         /** Null forgets the value. Nothing is kept for a browser with no WooCommerce session, as before. */
         public static function set(string $name, $value): void
         {
-            $key = self::key($name, self::customer_id());
-            if ($key === '') {
+            $session = self::session();
+            if (!$session || !self::has_real_session($session)) {
                 return;
             }
-            if ($value === null) {
-                delete_transient($key);
-                return;
+            $key = self::key($name, (string) $session->get_customer_id());
+            if ($key !== '') {
+                set_transient($key, $value ?? self::FORGOTTEN, self::ttl());
             }
-            set_transient($key, $value, self::TTL);
         }
 
-        /** Moves a guest's choices to the id WooCommerce switches their session to when they log in or register. */
-        public static function carry(string $from, string $to): void
+        /**
+         * A guest's choices move to the id WooCommerce switches their session to when they log in or register.
+         * WooCommerce replaces the account's session with the guest's, so with $replace the account's own choices
+         * that the guest has no counterpart for go too. The session-migration hook moves only: it fires after the
+         * login hooks, which have already moved everything.
+         */
+        public static function carry(string $from, string $to, bool $replace): void
         {
-            foreach ([self::TERM, self::CAPTURED_COMPANY] as $name) {
+            foreach (array_keys(self::LEGACY_SESSION_KEYS) as $name) {
                 $from_key = self::key($name, $from);
                 $to_key = self::key($name, $to);
-                $value = $from_key === '' || $to_key === '' ? false : get_transient($from_key);
+                if ($from_key === '' || $to_key === '') {
+                    continue;
+                }
+                $value = get_transient($from_key);
                 if ($value !== false) {
-                    set_transient($to_key, $value, self::TTL);
+                    set_transient($to_key, $value, self::ttl());
                     delete_transient($from_key);
+                } elseif ($replace) {
+                    delete_transient($to_key);
                 }
             }
         }
 
-        private static function customer_id(): string
+        /** On wp_logout, which passes the user id: WooCommerce ends the session there, and these went with it. */
+        public static function forget_user($user_id): void
+        {
+            foreach (array_keys(self::LEGACY_SESSION_KEYS) as $name) {
+                $key = self::key($name, (string) $user_id);
+                if ($key !== '' && (string) $user_id !== '0') {
+                    delete_transient($key);
+                }
+            }
+        }
+
+        /** On uninstall: the transients' option rows, which nothing reads once the plugin is gone. */
+        public static function delete_all(): void
+        {
+            global $wpdb;
+            foreach (array_keys(self::LEGACY_SESSION_KEYS) as $name) {
+                foreach (['_transient_', '_transient_timeout_'] as $option_prefix) {
+                    $wpdb->query($wpdb->prepare(
+                        "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s",
+                        $wpdb->esc_like($option_prefix . WC_Twoinc_Brand::prefixed_name($name . '_')) . '%'
+                    ));
+                }
+            }
+        }
+
+        /** WooCommerce's own session lifetime, so a merchant's wc_session_expiration filter applies here too. */
+        private static function ttl(): int
+        {
+            $default = is_user_logged_in() ? 7 * 24 * 60 * 60 : 2 * 24 * 60 * 60;
+            return (int) apply_filters('wc_session_expiration', $default) ?: $default;
+        }
+
+        /** @return object|null */
+        private static function session()
         {
             $session = function_exists('WC') ? (WC()->session ?? null) : null;
             if (!$session || (method_exists($session, 'has_session') && !$session->has_session())) {
-                return '';
+                return null;
             }
-            return (string) $session->get_customer_id();
+            return $session;
+        }
+
+        /**
+         * A signed-in user, or a guest whose session cookie WooCommerce accepted. Any cookie of the right name
+         * makes has_session() true, so a junk one would otherwise get rows written under a throwaway id.
+         */
+        private static function has_real_session($session): bool
+        {
+            return is_user_logged_in()
+                || !method_exists($session, 'get_session_cookie')
+                || $session->get_session_cookie() !== false;
         }
 
         private static function key(string $name, string $customer_id): string

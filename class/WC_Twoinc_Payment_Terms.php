@@ -24,8 +24,8 @@
 if (!class_exists('WC_Twoinc_Payment_Terms')) {
     class WC_Twoinc_Payment_Terms
     {
-        /** The checkout field carrying the buyer's term. Named for where the term was once kept. */
-        public const SESSION_KEY = 'two_selected_term';
+        /** The checkout field carrying the buyer's term, posted by both checkouts with the order. */
+        public const TERM_FIELD = 'two_selected_term';
 
         /**
          * Order fee item meta marking the plugin's own payment terms fee (TWO-26340), sent as BUYER_FEE.
@@ -264,7 +264,7 @@ if (!class_exists('WC_Twoinc_Payment_Terms')) {
             if (count($offered) === 0) {
                 return 0;
             }
-            $posted = isset($_POST[self::SESSION_KEY]) ? (int) $_POST[self::SESSION_KEY] : 0;
+            $posted = isset($_POST[self::TERM_FIELD]) ? (int) $_POST[self::TERM_FIELD] : 0;
             $chosen = $posted > 0 ? $posted : self::held_term();
             return ($chosen > 0 && !in_array($chosen, $offered, true)) ? $chosen : 0;
         }
@@ -748,7 +748,7 @@ if (!class_exists('WC_Twoinc_Payment_Terms')) {
         public static function resolve_charged_term($gateway): ?int
         {
             $terms = self::get_available_terms($gateway);
-            $posted = isset($_POST[self::SESSION_KEY]) ? (int) $_POST[self::SESSION_KEY] : 0;
+            $posted = isset($_POST[self::TERM_FIELD]) ? (int) $_POST[self::TERM_FIELD] : 0;
             return in_array($posted, $terms, true) ? $posted : self::get_selected_term($gateway);
         }
 
@@ -1239,6 +1239,7 @@ if (!class_exists('WC_Twoinc_Payment_Terms')) {
          */
         public static function ajax_term_fees(): void
         {
+            WC_Twoinc_Buyer_State::leave_session_unsaved();
             if (!check_ajax_referer('twoinc_checkout', 'csrf_token', false)) {
                 wp_send_json_error('Invalid security token');
                 return;
@@ -1327,6 +1328,7 @@ if (!class_exists('WC_Twoinc_Payment_Terms')) {
          */
         public static function ajax_select_term(): void
         {
+            WC_Twoinc_Buyer_State::leave_session_unsaved();
             if (!check_ajax_referer('twoinc_checkout', 'csrf_token', false)) {
                 wp_send_json_error('Invalid security token');
                 return;
