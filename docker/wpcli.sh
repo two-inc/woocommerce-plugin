@@ -54,7 +54,9 @@ wp plugin activate woocommerce $SAFE
 if wp plugin is-installed loco-translate $SAFE; then wp plugin activate loco-translate $SAFE; fi
 
 set +e
-until wp plugin activate tillit-payment-gateway; do
+# Checked with is-active as well: an activation that exits 0 without
+# activating (TWO-27631) must not pass for one.
+until wp plugin activate tillit-payment-gateway && wp plugin is-active tillit-payment-gateway; do
   echo "Waiting for tillit-payment-gateway plugin..."
   sleep 2
 done
