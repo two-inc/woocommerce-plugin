@@ -701,6 +701,11 @@
    */
   function captured() {
     var payload = twoincTermsConsent.payload();
+    // The term the chips show, as the classic form posts it: the last field of
+    // the name wins there, which is the chips' own once they render. Without
+    // it the order is booked on the term held for the buyer (TWO-27633).
+    var terms = document.querySelectorAll("input[name='two_selected_term']");
+    if (terms.length > 0) payload.two_selected_term = terms[terms.length - 1].value;
     if (!control()) return payload;
     twoincCompanySearchControls.forEach(function (search) {
       var company = search.readCapturedCompany();

@@ -11,6 +11,11 @@ if (!class_exists('WC_Twoinc_Api_Proxy')) {
         /** @return WC_Twoinc|null Null when the request was already refused. */
         private static function authorize(string $handler, string $route)
         {
+            // Every proxy route is a checkout wc-ajax call. The order intent most of all: it waits on Two for
+            // seconds, so its session copy is stale by the time it would save. WooCommerce 11.3.1 refuses a checkout
+            // request another request saved the session under (TWO-27353). Nothing these change there needs keeping:
+            // the cart is recomputed on every request, and the verdict is banked apart.
+            WC_Twoinc_Buyer_State::leave_session_unsaved();
             if (!check_ajax_referer('twoinc_checkout', 'csrf_token', false)) {
                 self::log_refusal($handler, 'invalid or expired checkout security token');
                 wp_send_json_error('Invalid security token');
@@ -153,7 +158,6 @@ if (!class_exists('WC_Twoinc_Api_Proxy')) {
         /** wc-ajax handler: the order intent availability check. */
         public static function ajax_order_intent(): void
         {
-            self::leave_session_unsaved();
             $gateway = self::authorize('order intent', 'order_intent');
             if (!$gateway) {
                 return;
@@ -174,10 +178,8 @@ if (!class_exists('WC_Twoinc_Api_Proxy')) {
                 return;
             }
             // The term chip posted with the intent, so the cart's surcharge fee can read it this request.
-            $term = (int) ($_POST[WC_Twoinc_Payment_Terms::SESSION_KEY] ?? 0);
-            if ($term > 0 && in_array($term, WC_Twoinc_Payment_Terms::get_available_terms($gateway), true)) {
-                WC_Twoinc_Payment_Terms::set_selected_term($gateway, $term);
-            }
+            $posted_term = (int) ($_POST[WC_Twoinc_Payment_Terms::TERM_FIELD] ?? 0);
+            WC_Twoinc_Payment_Terms::hold_term_for_request($gateway, $posted_term);
             // 5xx, not a 200 error: the browser reads a 200 as a decline and caches it (TWO-25657).
             try {
                 $order = WC_Twoinc_Helper::build_intent_order_from_cart();
@@ -200,22 +202,6 @@ if (!class_exists('WC_Twoinc_Api_Proxy')) {
             }
             self::record_verdict($company, $response);
             self::relay($response);
-        }
-
-        /**
-         * The intent waits on Two for seconds, and its session copy is stale by
-         * the time it would save: WooCommerce 11.3.1 refuses a checkout request
-         * another request saved the session under, and the save would put back
-         * an address the buyer has since changed (TWO-27353). Nothing it changes
-         * there needs keeping: the cart is recomputed on every request, the term
-         * is saved by its own select-term call, and the verdict is banked apart.
-         */
-        private static function leave_session_unsaved(): void
-        {
-            $session = function_exists('WC') ? (WC()->session ?? null) : null;
-            if ($session) {
-                remove_action('shutdown', [$session, 'save_data'], 20);
-            }
         }
 
         /** Only an explicit `approved` counts — an error is not a decline (TWO-25657). */
