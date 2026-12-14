@@ -1,3 +1,84 @@
+// [DIAG TEMP TWO-27630] start: paints checkout capture state into a corner of the
+// page so a CI failure screenshot shows why no order intent went out.
+let twoincDiagTemp = {
+  events: [],
+  note: function (text) {
+    const t = (Date.now() % 1000000) / 1000;
+    twoincDiagTemp.events.push(t.toFixed(1) + " " + text);
+    if (twoincDiagTemp.events.length > 22) twoincDiagTemp.events.shift();
+  },
+  state: function () {
+    const cap = twoincCompanyCapture;
+    const roles = twoincAddressRoles;
+    const lines = [];
+    const inst = Twoinc.getInstance();
+    lines.push("cc=" + JSON.stringify(inst.customerCompany));
+    [roles.invoice(), roles.delivery()].forEach(function (role) {
+      lines.push(
+        role +
+          " name=" +
+          JSON.stringify(cap.nameField(role).val()) +
+          " num=" +
+          JSON.stringify(cap.numberField(role).val()) +
+          " tag=" +
+          JSON.stringify(cap.nameField(role).attr(cap.PAIRING_ATTR)) +
+          " ctry=" +
+          roles.country(role) +
+          " pin=" +
+          cap.record(role).countryPrefix +
+          " paired=" +
+          cap.hasPairedCapture(role) +
+          " other=" +
+          cap.isFromAnotherCountry(role) +
+          " mode=" +
+          cap.modeFor(role)
+      );
+    });
+    lines.push(
+      "dIsI=" +
+        roles.deliveryIsInvoice() +
+        " invHolds=" +
+        cap.invoiceHoldsCompany() +
+        " dSrc=" +
+        cap.deliveryIsOrderCompanySource() +
+        " xCtry=" +
+        cap.orderCompanyIsCrossCountry() +
+        " ready=" +
+        inst.isReadyApprovalCheck() +
+        " ivl=" +
+        !!inst.orderIntentCheck.interval +
+        " inflight=" +
+        inst.orderIntentCheck.inFlightSeq
+    );
+    return lines.concat(twoincDiagTemp.events).join("\n");
+  },
+  start: function () {
+    if (twoincDiagTemp.timer || !document.querySelector(".wp-block-woocommerce-checkout")) return;
+    // Painted from an attribute through ::before, so no test text query can match it.
+    const style = document.createElement("style");
+    style.textContent = "#twoinc-diag-temp::before{content:attr(data-diag)}";
+    document.head.appendChild(style);
+    const box = document.createElement("div");
+    box.id = "twoinc-diag-temp";
+    box.setAttribute("aria-hidden", "true");
+    box.style.cssText =
+      "position:fixed;top:0;right:0;width:370px;max-height:100%;overflow:hidden;margin:0;" +
+      "padding:2px;font:9px/1.15 monospace;white-space:pre-wrap;word-break:break-all;" +
+      "background:#ffe;color:#000;z-index:2147483647;pointer-events:none;opacity:0.92";
+    document.body.appendChild(box);
+    twoincDiagTemp.timer = setInterval(function () {
+      let text;
+      try {
+        text = twoincDiagTemp.state();
+      } catch (e) {
+        text = "diag error " + e + "\n" + twoincDiagTemp.events.join("\n");
+      }
+      box.setAttribute("data-diag", text);
+    }, 300);
+  }
+};
+// [DIAG TEMP TWO-27630] end
+
 let twoincUtilHelper = {
   isAnyElementEmpty: function (values) {
     for (let i = 0; i < values.length; i++) {
@@ -410,6 +491,7 @@ let twoincCompanyCapture = {
   write: function (companyName, companyId, options) {
     const opts = options || {};
     const role = opts.role || twoincAddressRoles.primary();
+    twoincDiagTemp.note("W " + role + " " + companyName + "|" + companyId + " c=" + opts.country); // [DIAG TEMP TWO-27630]
     twoincCompanyCapture.writeRole(companyName, companyId, opts, role);
     // Where the delivery address is also the invoice one, a delivery capture is
     // the invoice capture too, so it goes into the invoice carriers as well
@@ -2154,6 +2236,7 @@ class TwoCompanySearch {
    * Throw away the captured company and everything derived from it.
    */
   clearSelectedCompany() {
+    twoincDiagTemp.note("CLEAR " + this.role + " " + new Error().stack.split("\n").slice(2, 4).join(" < ").replace(/\s+/g, " ").slice(0, 160)); // [DIAG TEMP TWO-27630]
     this.setDisplayName("");
     this.attach();
 
@@ -6351,12 +6434,14 @@ class Twoinc {
       ) {
         this.abandonOrderIntentCheck();
       }
+      twoincDiagTemp.note("GA no-company sendable=" + sendable); // [DIAG TEMP TWO-27630]
       twoincDomHelper.togglePaySubtitleDesc("no-company");
       return;
     }
     twoincDomHelper.clearCompanyRequiredNotice();
 
     if (!this.isReadyApprovalCheck()) {
+      twoincDiagTemp.note("GA not-ready"); // [DIAG TEMP TWO-27630]
       // A form that has become incomplete cannot answer the question a
       // request in flight is asking. Orphan it, and take the loading state
       // down with it — otherwise the spinner runs until a response the
@@ -6410,6 +6495,7 @@ class Twoinc {
       const withdrawn =
         hadCompany &&
         !twoincUtilHelper.blankToEmpty(Twoinc.getInstance().customerCompany.organization_number);
+      twoincDiagTemp.note("TICK sendable=" + sendable + " withdrawn=" + withdrawn); // [DIAG TEMP TWO-27630]
       if (!sendable || withdrawn) {
         // The same prompt the arming path shows, so the buyer knows to pick again.
         Twoinc.getInstance().abandonOrderIntentCheck();
@@ -6433,7 +6519,9 @@ class Twoinc {
         total == null
           ? null
           : twoincUtilHelper.getUnsecuredHash(jsonBody + "|" + total + "|" + selectedTerm);
+      twoincDiagTemp.note("TICK body " + jsonBody.slice(0, 120) + " t=" + total); // [DIAG TEMP TWO-27630]
       if (hashedBody && Twoinc.getInstance().orderIntentLog[hashedBody]) {
+        twoincDiagTemp.note("TICK cached"); // [DIAG TEMP TWO-27630]
         // This body has already been answered — render the cached verdict
         // and disarm: leaving the interval running would re-render the
         // cached verdict every second forever, and leave `pendingCheck`
@@ -6461,6 +6549,7 @@ class Twoinc {
         return;
       }
       if (!Twoinc.getInstance().isReadyApprovalCheck()) {
+        twoincDiagTemp.note("TICK not-ready"); // [DIAG TEMP TWO-27630]
         // Nothing of this check is on screen yet — the loading state goes
         // up with the request, below — so this is a disarm, and
         // abandonOrderIntentCheck()'s reset is a no-op unless an earlier
@@ -6475,6 +6564,7 @@ class Twoinc {
       Twoinc.getInstance().orderIntentCheck.interval = null;
       Twoinc.getInstance().orderIntentCheck.pendingCheck = false;
 
+      twoincDiagTemp.note("TICK send"); // [DIAG TEMP TWO-27630]
       if (Date.now() < Twoinc.getInstance().orderIntentCheck.rateLimitedUntil) {
         Twoinc.getInstance().supersedeInFlightOrderIntent();
         Twoinc.getInstance().scheduleRateLimitRetry();
