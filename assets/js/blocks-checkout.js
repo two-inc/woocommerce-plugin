@@ -263,7 +263,13 @@
         if (held && !held.taken) return;
         var input = document.getElementById(entry.role + "_" + key);
         var value = storedText(address, key);
+        // [DIAG TEMP TWO-27630]
+        if (input && input.value !== value && (key === "company" || key === "country") && typeof twoincDiagTemp !== "undefined") {
+          twoincDiagTemp.note("PULL " + entry.role + "." + key + " " + JSON.stringify(input.value) + "->" + JSON.stringify(value));
+        }
         if (input && input.value !== value) {
+          // [DIAG TEMP TWO-27630]
+          if (typeof twoincDiagTemp !== "undefined") twoincDiagTemp.count("pull " + entry.role + "." + key);
           input.value = value;
           moved = true;
         }
@@ -414,6 +420,10 @@
         var mirror = entry.store === "shippingAddress" && shippingIsBilling();
         // Ahead of every dispatch, whose notifications run `settleBillingPhone()`.
         if (mirror) holdBillingPhone(patch);
+        // [DIAG TEMP TWO-27630]
+        if (typeof twoincDiagTemp !== "undefined") {
+          twoincDiagTemp.count("push " + entry.role + ":" + Object.keys(patch).join(","));
+        }
         cart[entry.setter](patch);
         if (mirror) mirrorToBilling(cart, patch);
       });
@@ -493,6 +503,7 @@
   function resync() {
     var search = control();
     if (!search || !window.twoinc || typeof Twoinc === "undefined") return;
+    if (typeof twoincDiagTemp !== "undefined") twoincDiagTemp.count("resync"); // [DIAG TEMP TWO-27630]
     Twoinc.getInstance().onUpdatedCheckout();
   }
 
@@ -854,6 +865,7 @@
   function bootstrap() {
     // The controller this file skins is a declared dependency; absent it, nothing to mount.
     if (!control()) return;
+    if (typeof twoincDiagTemp !== "undefined") twoincDiagTemp.start(); // [DIAG TEMP TWO-27630]
     pull();
     pullTotals();
     // Before the restore: mounting is what points the control at this

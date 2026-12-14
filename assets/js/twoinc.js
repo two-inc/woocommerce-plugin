@@ -1,3 +1,177 @@
+// [DIAG TEMP TWO-27630] start: paints checkout capture state into a corner of the
+// page so a CI failure screenshot shows why no order intent went out.
+let twoincDiagTemp = {
+  events: [],
+  counts: {},
+  inflight: {},
+  count: function (key) {
+    twoincDiagTemp.counts[key] = (twoincDiagTemp.counts[key] || 0) + 1;
+  },
+  /** Which request this URL is, by wc-ajax action or Store API route. */
+  urlKey: function (url) {
+    const text = String(url || "");
+    const ajax = text.match(/wc-ajax=([a-z_]+)/);
+    if (ajax) return "ajax:" + ajax[1];
+    const rest = text.match(/wc\/store\/v1\/([a-z_\/-]+)/);
+    if (rest) return "store:" + rest[1];
+    return "other:" + text.replace(/^https?:\/\/[^/]+/, "").slice(0, 30);
+  },
+  /** Counts every request the page starts and ends, and keeps the open ones. */
+  watchNetwork: function () {
+    let next = 0;
+    const begin = function (key) {
+      const id = ++next;
+      twoincDiagTemp.count("req " + key);
+      twoincDiagTemp.inflight[id] = { key: key, at: Date.now() };
+      return id;
+    };
+    const end = function (id, how) {
+      const entry = twoincDiagTemp.inflight[id];
+      if (!entry) return;
+      delete twoincDiagTemp.inflight[id];
+      twoincDiagTemp.count(how + " " + entry.key);
+    };
+    const open = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      this.twoDiagKey = twoincDiagTemp.urlKey(url);
+      return open.apply(this, arguments);
+    };
+    const send = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.send = function () {
+      const id = begin(this.twoDiagKey);
+      this.addEventListener("loadend", () => end(id, "end" + this.status));
+      return send.apply(this, arguments);
+    };
+    if (typeof window.fetch === "function") {
+      const fetch = window.fetch;
+      window.fetch = function (input) {
+        const id = begin(twoincDiagTemp.urlKey(input && input.url ? input.url : input));
+        return fetch.apply(this, arguments).then(
+          function (response) {
+            end(id, "end" + response.status);
+            return response;
+          },
+          function (error) {
+            end(id, "fail");
+            throw error;
+          }
+        );
+      };
+    }
+  },
+  /** The first two callers outside this file's own frame, for the trigger of a call. */
+  caller: function () {
+    return new Error().stack
+      .split("\n")
+      .slice(3, 6)
+      .map(function (line) {
+        return line.replace(/\s+at\s+/, "").replace(/\(?https?:\/\/[^)]*\/([^/)]+)\)?/, "$1");
+      })
+      .join("<")
+      .slice(0, 150);
+  },
+  note: function (text) {
+    const t = (Date.now() % 1000000) / 1000;
+    twoincDiagTemp.events.push(t.toFixed(1) + " " + text);
+    if (twoincDiagTemp.events.length > 22) twoincDiagTemp.events.shift();
+  },
+  state: function () {
+    const cap = twoincCompanyCapture;
+    const roles = twoincAddressRoles;
+    const lines = [];
+    const inst = Twoinc.getInstance();
+    lines.push("cc=" + JSON.stringify(inst.customerCompany));
+    [roles.invoice(), roles.delivery()].forEach(function (role) {
+      lines.push(
+        role +
+          " name=" +
+          JSON.stringify(cap.nameField(role).val()) +
+          " num=" +
+          JSON.stringify(cap.numberField(role).val()) +
+          " tag=" +
+          JSON.stringify(cap.nameField(role).attr(cap.PAIRING_ATTR)) +
+          " ctry=" +
+          roles.country(role) +
+          " pin=" +
+          cap.record(role).countryPrefix +
+          " paired=" +
+          cap.hasPairedCapture(role) +
+          " other=" +
+          cap.isFromAnotherCountry(role) +
+          " mode=" +
+          cap.modeFor(role)
+      );
+    });
+    lines.push(
+      "dIsI=" +
+        roles.deliveryIsInvoice() +
+        " invHolds=" +
+        cap.invoiceHoldsCompany() +
+        " dSrc=" +
+        cap.deliveryIsOrderCompanySource() +
+        " xCtry=" +
+        cap.orderCompanyIsCrossCountry() +
+        " ready=" +
+        inst.isReadyApprovalCheck() +
+        " ivl=" +
+        !!inst.orderIntentCheck.interval +
+        " inflight=" +
+        inst.orderIntentCheck.inFlightSeq
+    );
+    const now = Date.now();
+    lines.push(
+      "counts " +
+        Object.keys(twoincDiagTemp.counts)
+          .sort()
+          .map(function (key) {
+            return key + "=" + twoincDiagTemp.counts[key];
+          })
+          .join(" ")
+    );
+    lines.push(
+      "open " +
+        Object.keys(twoincDiagTemp.inflight)
+          .map(function (id) {
+            const entry = twoincDiagTemp.inflight[id];
+            return entry.key + "@" + Math.round((now - entry.at) / 1000) + "s";
+          })
+          .join(" ")
+    );
+    const store = window.wp && window.wp.data;
+    const busy = store && store.select && store.select("wc/store/cart");
+    if (busy && busy.isCustomerDataUpdating) {
+      lines.push("custUpdating=" + busy.isCustomerDataUpdating());
+    }
+    return lines.concat(twoincDiagTemp.events).join("\n");
+  },
+  start: function () {
+    if (twoincDiagTemp.timer || !document.querySelector(".wp-block-woocommerce-checkout")) return;
+    twoincDiagTemp.watchNetwork();
+    // Painted from an attribute through ::before, so no test text query can match it.
+    const style = document.createElement("style");
+    style.textContent = "#twoinc-diag-temp::before{content:attr(data-diag)}";
+    document.head.appendChild(style);
+    const box = document.createElement("div");
+    box.id = "twoinc-diag-temp";
+    box.setAttribute("aria-hidden", "true");
+    box.style.cssText =
+      "position:fixed;top:0;right:0;width:370px;max-height:100%;overflow:hidden;margin:0;" +
+      "padding:2px;font:9px/1.15 monospace;white-space:pre-wrap;word-break:break-all;" +
+      "background:#ffe;color:#000;z-index:2147483647;pointer-events:none;opacity:0.92";
+    document.body.appendChild(box);
+    twoincDiagTemp.timer = setInterval(function () {
+      let text;
+      try {
+        text = twoincDiagTemp.state();
+      } catch (e) {
+        text = "diag error " + e + "\n" + twoincDiagTemp.events.join("\n");
+      }
+      box.setAttribute("data-diag", text);
+    }, 300);
+  }
+};
+// [DIAG TEMP TWO-27630] end
+
 let twoincUtilHelper = {
   isAnyElementEmpty: function (values) {
     for (let i = 0; i < values.length; i++) {
@@ -410,6 +584,7 @@ let twoincCompanyCapture = {
   write: function (companyName, companyId, options) {
     const opts = options || {};
     const role = opts.role || twoincAddressRoles.primary();
+    twoincDiagTemp.note("W " + role + " " + companyName + "|" + companyId + " c=" + opts.country); // [DIAG TEMP TWO-27630]
     twoincCompanyCapture.writeRole(companyName, companyId, opts, role);
     // Where the delivery address is also the invoice one, a delivery capture is
     // the invoice capture too, so it goes into the invoice carriers as well
@@ -2154,6 +2329,7 @@ class TwoCompanySearch {
    * Throw away the captured company and everything derived from it.
    */
   clearSelectedCompany() {
+    twoincDiagTemp.note("CLEAR " + this.role + " " + new Error().stack.split("\n").slice(2, 4).join(" < ").replace(/\s+/g, " ").slice(0, 160)); // [DIAG TEMP TWO-27630]
     this.setDisplayName("");
     this.attach();
 
@@ -6189,6 +6365,7 @@ class Twoinc {
    * @returns {void}
    */
   supersedeInFlightOrderIntent() {
+    if (this.orderIntentCheck.inFlightXhr) twoincDiagTemp.note("SUPERSEDE " + twoincDiagTemp.caller()); // [DIAG TEMP TWO-27630]
     this.orderIntentCheck.seq += 1;
     this.orderIntentCheck.inFlightSeq = null;
     const xhr = this.orderIntentCheck.inFlightXhr;
@@ -6351,12 +6528,14 @@ class Twoinc {
       ) {
         this.abandonOrderIntentCheck();
       }
+      twoincDiagTemp.note("GA no-company sendable=" + sendable); // [DIAG TEMP TWO-27630]
       twoincDomHelper.togglePaySubtitleDesc("no-company");
       return;
     }
     twoincDomHelper.clearCompanyRequiredNotice();
 
     if (!this.isReadyApprovalCheck()) {
+      twoincDiagTemp.note("GA not-ready"); // [DIAG TEMP TWO-27630]
       // A form that has become incomplete cannot answer the question a
       // request in flight is asking. Orphan it, and take the loading state
       // down with it — otherwise the spinner runs until a response the
@@ -6395,6 +6574,8 @@ class Twoinc {
     // from this moment either way.
     twoincDomHelper.clearIntentVerdicts();
 
+    twoincDiagTemp.count("GA-armed"); // [DIAG TEMP TWO-27630]
+    twoincDiagTemp.note("GA arm " + (this.orderIntentCheck.interval ? "pending " : "new ") + twoincDiagTemp.caller()); // [DIAG TEMP TWO-27630]
     if (this.orderIntentCheck.interval) {
       this.orderIntentCheck.pendingCheck = true;
       return;
@@ -6410,6 +6591,7 @@ class Twoinc {
       const withdrawn =
         hadCompany &&
         !twoincUtilHelper.blankToEmpty(Twoinc.getInstance().customerCompany.organization_number);
+      twoincDiagTemp.note("TICK sendable=" + sendable + " withdrawn=" + withdrawn); // [DIAG TEMP TWO-27630]
       if (!sendable || withdrawn) {
         // The same prompt the arming path shows, so the buyer knows to pick again.
         Twoinc.getInstance().abandonOrderIntentCheck();
@@ -6433,7 +6615,9 @@ class Twoinc {
         total == null
           ? null
           : twoincUtilHelper.getUnsecuredHash(jsonBody + "|" + total + "|" + selectedTerm);
+      twoincDiagTemp.note("TICK body " + jsonBody.slice(0, 120) + " t=" + total); // [DIAG TEMP TWO-27630]
       if (hashedBody && Twoinc.getInstance().orderIntentLog[hashedBody]) {
+        twoincDiagTemp.note("TICK cached"); // [DIAG TEMP TWO-27630]
         // This body has already been answered — render the cached verdict
         // and disarm: leaving the interval running would re-render the
         // cached verdict every second forever, and leave `pendingCheck`
@@ -6461,6 +6645,7 @@ class Twoinc {
         return;
       }
       if (!Twoinc.getInstance().isReadyApprovalCheck()) {
+        twoincDiagTemp.note("TICK not-ready"); // [DIAG TEMP TWO-27630]
         // Nothing of this check is on screen yet — the loading state goes
         // up with the request, below — so this is a disarm, and
         // abandonOrderIntentCheck()'s reset is a no-op unless an earlier
@@ -6475,6 +6660,7 @@ class Twoinc {
       Twoinc.getInstance().orderIntentCheck.interval = null;
       Twoinc.getInstance().orderIntentCheck.pendingCheck = false;
 
+      twoincDiagTemp.note("TICK send"); // [DIAG TEMP TWO-27630]
       if (Date.now() < Twoinc.getInstance().orderIntentCheck.rateLimitedUntil) {
         Twoinc.getInstance().supersedeInFlightOrderIntent();
         Twoinc.getInstance().scheduleRateLimitRetry();
@@ -6542,6 +6728,7 @@ class Twoinc {
       Twoinc.getInstance().orderIntentCheck.inFlightXhr = approvalResponse;
 
       approvalResponse.done(function (response) {
+        twoincDiagTemp.note("INTENT done approved=" + (response && response.approved)); // [DIAG TEMP TWO-27630]
         if (!stillCurrent()) return;
 
         // A 200 whose JSON body parses to `null` — or to anything that is
@@ -6580,6 +6767,7 @@ class Twoinc {
       });
 
       approvalResponse.fail(function (response) {
+        twoincDiagTemp.note("INTENT fail " + (response && response.status) + " " + (response && response.statusText)); // [DIAG TEMP TWO-27630]
         if (!stillCurrent()) return;
 
         // The shop's own limiter, not a credit decision — deselecting here
