@@ -712,12 +712,12 @@ let twoincCompanyCapture = {
 
   rememberTimer: null,
 
-  /** The pair the session already holds, seeded from what the page rendered. */
+  /** The pair the server already holds, seeded from what the page rendered. */
   rememberedPair: null,
 
   /**
-   * Hand the captured company to the WC session, which is what replays it —
-   * the browser keeps no copy, so no later cart can find one.
+   * Hand the captured company to the server, which keeps it for this buyer and
+   * replays it — the browser keeps no copy, so no later cart can find one.
    *
    * @param {string} companyName
    * @param {string} companyId
@@ -3142,7 +3142,7 @@ let twoincDomHelper = {
       }
     }
     // The company is the one field this snapshot may not carry: it outlives
-    // the cart the capture was made in, and the WC session holds it instead.
+    // the cart the capture was made in, and the server holds it instead.
     const captured = twoincCompanyCapture.capturedFieldIds();
     sessionStorage.setItem(
       "checkoutInputs",

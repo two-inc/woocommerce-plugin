@@ -11,6 +11,7 @@ tests/
 
 # Files to ignore
 .distignore
+.release-allowlist
 .gitignore
 .gitattributes
 .pre-commit-config.yaml

@@ -26,10 +26,13 @@ if (!defined('WC_TWOINC_PLUGIN_PATH')) {
 require_once __DIR__ . '/class/WC_Twoinc_Brand.php';
 require_once __DIR__ . '/class/WC_Twoinc_FX.php';
 require_once __DIR__ . '/class/WC_Twoinc_Intent_Verdicts.php';
+require_once __DIR__ . '/class/WC_Twoinc_Buyer_State.php';
 
 // Buyers' order intent verdicts are not settings, and nothing would expire them once the
 // plugin is gone. Plain rows, so cleared even when WooCommerce has gone first.
 WC_Twoinc_Intent_Verdicts::delete_all();
+// Each buyer's term and company pick, kept in transients (TWO-27633).
+WC_Twoinc_Buyer_State::delete_all();
 
 // WC_Twoinc extends WooCommerce core's WC_Payment_Gateway. WooCommerce may
 // have been deactivated ahead of (or instead of) this plugin, in which case

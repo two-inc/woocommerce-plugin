@@ -1,0 +1,14 @@
+# Top-level entries of the release zip (tillit-payment-gateway.zip), after its
+# wrapping tillit-payment-gateway/ directory. Checked on every PR by
+# .github/workflows/artefact-allowlist.yml. Anything else must be listed in
+# .distignore (the zip) and .gitattributes export-ignore (git archive).
+.two-deployed-commit
+assets/
+brands/
+class/
+languages/
+readme.txt
+templates/
+tillit-payment-gateway.php
+uninstall.php
+views/
