@@ -208,6 +208,9 @@ final class BrandConfigSpec
             'testSoleTraderTypesCachedOutsideTheSession',
             'testSoleTraderTokenMintReadsHeaderCaseInsensitively',
             'testSoleTraderTokenMintFailsClosed',
+            'testSoleTraderAvailabilityRefusesWithoutTheCheckoutToken',
+            'testSoleTraderTokenMintRefusalIsNotATokenEvenWithAHeader',
+            'testSoleTraderRegistryCountsOnlyAPlainSuccess',
             'testSoleTraderSignupUrlFollowsEnvAndFilter',
             'testEnvironmentModeNormalisesStoredCheckoutEnv',
             'testEnvironmentHostFollowsModeAndBrandTemplate',
@@ -248,6 +251,10 @@ final class BrandConfigSpec
             'testFxDuplicateScheduleGuardedByUniqueFlag',
             'testFxFirstScheduledRunIsNearTermNotOneIntervalOut',
             'testFxColdCacheFetchesOnceAndFailureThrottlesRetries',
+            'testFxScheduledRefreshStoresATableAndLiftsTheRetryThrottle',
+            'testFxAnswerOutsideTwoHundredIsNeverATable',
+            'testFxLowerCaseBaseIsStillTheBase',
+            'testFxUninstallCleanupDropsTheTableAndBothClocks',
             'testFxGateFailsClosedWhenNoRateEverFetched',
             'testFxGateConvertsBasketAcrossCurrencies',
             'testFxGateUsesLastKnownGoodOnApiFailure',
@@ -416,6 +423,7 @@ final class BrandConfigSpec
             'testApiProxyEveryEndpointAuthenticatesWithTheApiKey',
             'testApiProxyPaymentTermsResolvesTheMerchantServerSide',
             'testApiProxyOrderIntentPostsTheDecodedBodyOrRefuses',
+            'testApiProxyReportsWhatItCouldNotRelayAsAServerError',
             'testApiProxyOrderIntentResolvesTheMerchantServerSide',
             'testCheckoutBootstrapProxiesEveryCallAndPublishesNoToken',
             'testCheckoutBootstrapPublishesTheBuyerCountryAllowlist',
@@ -9543,6 +9551,69 @@ final class BrandConfigSpec
         TinyAssert::same(null, WC_Twoinc_Sole_Trader::mint_tokens($gateway));
     }
 
+    /**
+     * Given a request without the checkout security token; When it asks whether sole trader is available; Then it
+     * is refused before the registry is called or a rate-limit bucket is filled.
+     */
+    private static function testSoleTraderAvailabilityRefusesWithoutTheCheckoutToken(): void
+    {
+        $GLOBALS['__twoinc_test_ajax_referer_ok'] = false;
+        $GLOBALS['__twoinc_test_ajax_json'] = null;
+        $gateway = self::tokenMintingGateway(['SOLE_TRADER']);
+        $gateway->enabled = 'yes';
+        $_REQUEST = ['country' => 'GB'];
+        self::withGatewayInstance($gateway, [WC_Twoinc_Sole_Trader::class, 'ajax_availability']);
+        $_REQUEST = [];
+
+        TinyAssert::same(['success' => false, 'data' => 'Invalid security token', 'status' => null], $GLOBALS['__twoinc_test_ajax_json']);
+        // The registry would answer SOLE_TRADER and be cached for the hour, so an empty store also proves it was never asked.
+        TinyAssert::same([], $GLOBALS['__twoinc_test_transients'], 'a token-failed request reached the registry or filled a rate-limit bucket');
+    }
+
+    /**
+     * Given a delegation endpoint that refuses the mint but still sends a token header; When tokens are minted;
+     * Then the refusal decides, and the browser is handed no token.
+     */
+    private static function testSoleTraderTokenMintRefusalIsNotATokenEvenWithAHeader(): void
+    {
+        foreach ([400, 401, 403, 429] as $status) {
+            WC()->session = new StubSession();
+            $gateway = self::soleTraderGateway([], [
+                '/registry/v1/delegation' => [
+                    'response' => ['code' => $status],
+                    'headers' => ['two-delegated-authority-token' => 'reg-token'],
+                ],
+                '/autofill/v1/delegation' => [
+                    'response' => ['code' => 200],
+                    'headers' => ['two-delegated-authority-token' => 'autofill-token'],
+                ],
+            ]);
+            TinyAssert::same(null, WC_Twoinc_Sole_Trader::mint_tokens($gateway), "HTTP $status is not a token");
+        }
+    }
+
+    /**
+     * Given a registry answer that is not a 200 but lists sole trader in its body; When availability is read; Then
+     * sole trader is not offered and nothing is cached for the hour.
+     */
+    private static function testSoleTraderRegistryCountsOnlyAPlainSuccess(): void
+    {
+        foreach ([201, 304, 404, 503] as $status) {
+            WC_Twoinc_Sole_Trader::reset_cache();
+            $GLOBALS['__twoinc_test_transients'] = [];
+            $reply = self::registryOk(['SOLE_TRADER']);
+            $reply['response']['code'] = $status;
+            $gateway = self::soleTraderGateway([], ['/registry/v1/supported-company-types/' => $reply]);
+
+            TinyAssert::same(false, WC_Twoinc_Sole_Trader::is_available($gateway, 'GB'), "HTTP $status offers no sole trader");
+            TinyAssert::same(
+                false,
+                array_key_exists(WC_Twoinc_Sole_Trader::CACHE_KEY_PREFIX . 'GB', $GLOBALS['__twoinc_test_transients']),
+                "HTTP $status is not cached"
+            );
+        }
+    }
+
     private static function testSoleTraderSignupUrlFollowsEnvAndFilter(): void
     {
         $gateway = self::soleTraderGateway(['checkout_env' => 'production'], []);
@@ -11392,6 +11463,97 @@ final class BrandConfigSpec
         WC_Twoinc_FX::reset_request_cache();
         TinyAssert::same(null, WC_Twoinc_FX::get_rate($failing, 'NOK', 'EUR'));
         TinyAssert::same(1, $failing->fx_requests);
+    }
+
+    /**
+     * Given a retry throttle armed by an earlier failure; When the scheduled refresh runs; Then it stores a fresh
+     * table and lifts the throttle, so the next stale table is refreshed rather than served stale.
+     */
+    private static function testFxScheduledRefreshStoresATableAndLiftsTheRetryThrottle(): void
+    {
+        set_transient(WC_Twoinc_FX::retry_transient_key(), time(), WC_Twoinc_FX::FAILURE_RETRY_WINDOW);
+        $gateway = self::fxGateway(null, [self::fxOk(self::FX_TABLE)]);
+        self::withGatewayInstance($gateway, [WC_Twoinc_FX::class, 'run_scheduled_refresh']);
+
+        TinyAssert::same(1, $gateway->fx_requests, 'the Action Scheduler callback fetches the table');
+        $stored = json_decode((string) get_option(WC_Twoinc_FX::option_key()), true);
+        TinyAssert::same(self::FX_TABLE, $stored['rates'] ?? null, 'the fetched table is stored as last-known-good');
+        TinyAssert::true(get_transient(WC_Twoinc_FX::fresh_transient_key()) !== false, 'the freshness window is re-armed');
+        TinyAssert::same(false, get_transient(WC_Twoinc_FX::retry_transient_key()), 'a success lifts the failure throttle');
+
+        // Six hours on, the table is stale: with the throttle lifted the next conversion refreshes it.
+        WC_Twoinc_FX::reset_request_cache();
+        self::ageStoredFxTable();
+        $later = self::fxGateway(null, [self::fxOk(['NOK' => 0.09, 'SEK' => 0.088])]);
+        self::assertClose(0.09, WC_Twoinc_FX::get_rate($later, 'NOK', 'EUR'), 'a stale table is refreshed once the throttle is lifted');
+        TinyAssert::same(1, $later->fx_requests);
+    }
+
+    /**
+     * Given an answer outside 2xx that still carries a table-shaped body (a proxy error page, a cached reply);
+     * When rates are read; Then nothing is stored and nothing is converted from it.
+     */
+    private static function testFxAnswerOutsideTwoHundredIsNeverATable(): void
+    {
+        foreach ([301, 404, 429, 503] as $status) {
+            self::reset();
+            $reply = self::fxOk(self::FX_TABLE);
+            $reply['response']['code'] = $status;
+            $gateway = self::fxGateway(null, [$reply]);
+
+            TinyAssert::same(null, WC_Twoinc_FX::get_rate($gateway, 'NOK', 'EUR'), "HTTP $status is not converted from");
+            TinyAssert::same(false, get_option(WC_Twoinc_FX::option_key()), "HTTP $status is not stored");
+            TinyAssert::true(get_transient(WC_Twoinc_FX::retry_transient_key()) !== false, "HTTP $status arms the retry throttle");
+        }
+    }
+
+    /**
+     * Given a table whose base is written in lower case, fetched or already stored; When a basket is converted to
+     * that base; Then the base still counts as one unit of itself, rather than as a currency with no rate.
+     */
+    private static function testFxLowerCaseBaseIsStillTheBase(): void
+    {
+        $gateway = self::fxGateway(null, [[
+            'response' => ['code' => 200],
+            'body' => json_encode(['base' => 'eur', 'as_of' => '2026-07-14', 'rates' => ['NOK' => 0.085]]),
+        ]]);
+        self::assertClose(0.085, WC_Twoinc_FX::get_rate($gateway, 'NOK', 'EUR'), 'a fetched lower-case base');
+        TinyAssert::same('EUR', json_decode((string) get_option(WC_Twoinc_FX::option_key()), true)['base'] ?? null);
+
+        self::reset();
+        $GLOBALS['__twoinc_test_options'][WC_Twoinc_FX::option_key()] = json_encode([
+            'base' => 'eur',
+            'rates' => ['NOK' => 0.085],
+            'as_of' => '2026-07-14',
+            'fetched_at' => time(),
+        ]);
+        $offline = self::fxGateway(null, []);
+        self::assertClose(0.085, WC_Twoinc_FX::get_rate($offline, 'NOK', 'EUR'), 'a stored lower-case base');
+        TinyAssert::same(0, $offline->fx_requests, 'a fresh stored table is read, not refetched');
+    }
+
+    /**
+     * Given a stored table, its freshness window and an armed retry throttle; When settings are cleared on
+     * uninstall; Then all three go, and a reinstall fetches its own table instead of converting at old rates.
+     */
+    private static function testFxUninstallCleanupDropsTheTableAndBothClocks(): void
+    {
+        $seeder = self::fxGateway(null, [self::fxOk(self::FX_TABLE)]);
+        WC_Twoinc_FX::get_rate($seeder, 'NOK', 'EUR');
+        set_transient(WC_Twoinc_FX::retry_transient_key(), time(), WC_Twoinc_FX::FAILURE_RETRY_WINDOW);
+        $GLOBALS['__twoinc_test_options']['woocommerce_' . WC_Twoinc_Brand::get('gateway_id') . '_settings'] = [
+            'clear_options_on_uninstall' => 'yes',
+        ];
+
+        WC_Twoinc::maybe_clear_settings_on_uninstall();
+
+        TinyAssert::same(false, get_option(WC_Twoinc_FX::option_key()), 'the stored table is dropped');
+        TinyAssert::same(false, get_transient(WC_Twoinc_FX::fresh_transient_key()), 'the freshness window is dropped');
+        TinyAssert::same(false, get_transient(WC_Twoinc_FX::retry_transient_key()), 'the retry throttle is dropped');
+
+        $reinstalled = self::fxGateway(null, [self::fxOk(['NOK' => 0.09])]);
+        self::assertClose(0.09, WC_Twoinc_FX::get_rate($reinstalled, 'NOK', 'EUR'), 'the next conversion uses a fresh table');
+        TinyAssert::same(1, $reinstalled->fx_requests);
     }
 
     private static function testFxGateFailsClosedWhenNoRateEverFetched(): void
@@ -17291,6 +17453,66 @@ final class BrandConfigSpec
 
         TinyAssert::same(false, $response['success'] ?? null);
         TinyAssert::same([], $gateway->calls);
+    }
+
+    /**
+     * Given an upstream call that never got an answer, or an intent with no basket to price; When the proxy replies;
+     * Then the browser gets a server error, which it retries, never a 200 it would read as an answer or a decline
+     * (TWO-25657).
+     */
+    private static function testApiProxyReportsWhatItCouldNotRelayAsAServerError(): void
+    {
+        $unreachable = new class () extends WC_Twoinc {
+            public $calls = 0;
+
+            public function __construct()
+            {
+                $this->id = WC_Twoinc_Brand::get('gateway_id');
+            }
+
+            public function get_option($key, $empty_value = null)
+            {
+                return $empty_value ?? '';
+            }
+
+            public function get_merchant_id()
+            {
+                return 'merchant-from-settings';
+            }
+
+            public function make_request($endpoint, $payload = [], $method = 'POST', $params = [], $api_key_override = null, $timeout = 30, $idempotency_key = null)
+            {
+                $this->calls++;
+                return new WP_Error('http_request_failed', 'Operation timed out');
+            }
+        };
+        $_REQUEST = ['q' => 'exampleco', 'country' => 'GB', 'lookup_id' => '12345678'];
+        foreach (['ajax_company_search', 'ajax_company_by_id', 'ajax_supported_countries', 'ajax_payment_terms'] as $handler) {
+            $GLOBALS['__twoinc_test_transients'] = [];
+            $unreachable->calls = 0;
+            $response = self::runProxyHandler($unreachable, $handler);
+            TinyAssert::same(1, $unreachable->calls, "$handler asked Two");
+            TinyAssert::same(['success' => false, 'data' => 'Upstream request failed', 'status' => 502], $response, "$handler on no answer");
+        }
+        $_REQUEST = [];
+
+        $GLOBALS['__twoinc_test_transients'] = [];
+        $GLOBALS['__twoinc_test_intent_cart'] = new class () extends StubIntentCart {
+            public function is_empty()
+            {
+                return true;
+            }
+        };
+        $gateway = self::proxyGateway();
+        $_POST = ['intent' => json_encode(['buyer' => ['company' => ['company_name' => 'ACME']]])];
+        try {
+            $response = self::runProxyHandler($gateway, 'ajax_order_intent');
+        } finally {
+            $_POST = [];
+            unset($GLOBALS['__twoinc_test_intent_cart']);
+        }
+        TinyAssert::same(['success' => false, 'data' => 'Invalid order intent payload', 'status' => 500], $response, 'an empty basket');
+        TinyAssert::same([], $gateway->calls, 'an intent with no basket reached Two');
     }
 
     private static function testApiProxyOrderIntentResolvesTheMerchantServerSide(): void
