@@ -47,6 +47,12 @@ final class OrderPostprocessingSpec
             'testEveryRequestTypeFiresOnce',
             'testEveryWriteSendsItsIdempotencyKey',
             'testFulfilAndCancelOutcomesAreWrittenToTheOrderNotes',
+            'testRefundOutcomesSetTheOrderStateAndNotes',
+            'testARefundSendsTheNewestUnpaidRefundRecord',
+            'testARefundedStatusSendsTheRefundOnceAndNotesItsRefusal',
+            'testAdminItemEditsAreSentToTwo',
+            'testAnEditReadsTheBuyerFromTwoWhenTheOrderLacksIt',
+            'testALegacyOrderReferenceIsReadForAnEdit',
             'testARetryReusesItsKeyAndAnotherOperationDoesNot',
             'testAnEditSequenceNeverRepeatsAKey',
             'testAnEditWithAnUnknownOutcomeNeverHidesTheNextOne',
@@ -254,6 +260,14 @@ final class OrderPostprocessingSpec
             public function get_checkout_order_received_url()
             {
                 return 'https://shop.example/thanks';
+            }
+
+            /** @var int how many times the order's totals were recalculated */
+            public $calculated = 0;
+
+            public function calculate_totals($and_taxes = true)
+            {
+                $this->calculated++;
             }
 
             public $refunds = [];
@@ -1229,6 +1243,268 @@ final class OrderPostprocessingSpec
             TinyAssert::same($refused, strpos($notes, 'refused') !== false, "$description: says refused only when Two answered with a refusal");
             TinyAssert::same($sent, $gateway->sent !== [], "$description: sent to Two");
         }
+    }
+
+    /** A refund record as WooCommerce holds it: $amount refunded, created at $created, already paid out or not. */
+    private static function refundRecord(int $id, int $created, float $amount = 29.0, bool $paid = false)
+    {
+        return new class ($id, $created, $amount, $paid) extends StubRefund {
+            private $refund_id;
+            private $created;
+            private $amount;
+            private $paid;
+
+            public function __construct(int $id, int $created, float $amount, bool $paid)
+            {
+                parent::__construct(['shipping' => [new StubShippingItem(-$amount, 0.0, [], ['_refunded_item_id' => 5])]], []);
+                $this->refund_id = $id;
+                $this->created = $created;
+                $this->amount = $amount;
+                $this->paid = $paid;
+            }
+
+            public function get_id()
+            {
+                return $this->refund_id;
+            }
+
+            public function get_date_created()
+            {
+                return $this->created;
+            }
+
+            public function get_amount()
+            {
+                return $this->amount;
+            }
+
+            public function get_refunded_payment()
+            {
+                return $this->paid;
+            }
+        };
+    }
+
+    /**
+     * What a refund records on the order: the state Two's answer puts it in, the note, and that a refund
+     * Two did not take leaves the order as it was. The 150.00 order is fulfilled; the refund record is 29.00.
+     */
+    private static function testRefundOutcomesSetTheOrderStateAndNotes(): void
+    {
+        $state_key = WC_Twoinc_Brand::meta_key('order_state');
+        $refused = '{"error_details":"Order is not in a valid state"}';
+        // [amount passed, state before, Two order id, refund records, status (0: no answer), body,
+        //  expected result ('success', 'error', false), state after, note, sent, why]
+        $cases = [
+            [null, 'FULFILLED', 'two-1', true, 200, null, 'success', 'PARTIALLY_REFUNDED', 'Invoice has been partially refunded and credit note has been sent by Two.', true, 'a partial refund'],
+            ['29.00', 'FULFILLED', 'two-1', true, 200, null, 'success', 'PARTIALLY_REFUNDED', 'Invoice has been partially refunded', true, 'WooCommerce passes the amount as a string'],
+            [null, 'PARTIALLY_REFUNDED', 'two-1', true, 200, '{"amount":"-150.00"}', 'success', 'REFUNDED', 'Invoice has been refunded and credit note has been sent by Two.', true, 'Two refunding the whole order total'],
+            [null, 'FULFILLED', 'two-1', true, 200, '{"amount":"-149.99995"}', 'success', 'REFUNDED', 'Invoice has been refunded', true, 'a float remainder under the tolerance is a full refund'],
+            [null, 'FULFILLED', 'two-1', true, 200, '{"amount":"-149.99"}', 'success', 'PARTIALLY_REFUNDED', 'Invoice has been partially refunded', true, 'one cent short is partial'],
+            [10.0, 'FULFILLED', 'two-1', true, 200, null, 'error', 'FULFILLED', null, false, 'an amount that is not the refund record\'s'],
+            [null, 'REFUNDED', 'two-1', true, 200, null, 'error', 'REFUNDED', null, false, 'an order Two has already fully refunded'],
+            [null, 'FULFILLED', '', true, 200, null, 'error', 'FULFILLED', 'Failed to request order refund with Two. Reason: Could not find Two order ID.', false, 'an order with no Two order id'],
+            [null, 'FULFILLED', 'two-1', false, 200, null, false, 'FULFILLED', null, false, 'no refund record waiting to be paid'],
+            [null, 'FULFILLED', 'two-1', true, 400, $refused, 'error', 'FULFILLED', 'Failed to request order refund with Two. Please contact Two support with order ID: two-1 Response: ', true, 'a refund Two refused'],
+            [null, 'FULFILLED', 'two-1', true, 0, null, false, 'FULFILLED', 'Failed to request order refund with Two.', true, 'a refund with no answer'],
+            [null, 'FULFILLED', 'two-1', true, 200, '{"amount":null}', 'error', 'FULFILLED', 'Failed to request order refund with Two. Please contact Two support with order ID: two-1', true, 'an answer carrying no refunded amount'],
+        ];
+        foreach ($cases as [$amount, $before, $two_id, $records, $status, $body, $expected, $after, $note, $sent, $description]) {
+            self::reset();
+            $gateway = self::recordingGateway($status, $body);
+            $order = self::exampleOrder();
+            $order->meta[WC_Twoinc_Brand::prefixed_name('order_id')] = $two_id;
+            $order->meta[$state_key] = $before;
+            $order->refunds = $records ? [self::refundRecord(99, 1, 29.0)] : [self::refundRecord(98, 1, 29.0, true)];
+            $order->notes = [];
+            $result = $gateway->process_refund(42, $amount);
+            if ($expected === 'success') {
+                TinyAssert::same(['result' => 'success', 'refresh' => true], $result, "$description: result");
+            } elseif ($expected === 'error') {
+                TinyAssert::true($result instanceof WP_Error && $result->get_error_code() === 'invalid_twoinc_refund', "$description: not a refund error: " . var_export($result, true));
+            } else {
+                TinyAssert::same(false, $result, "$description: result");
+            }
+            TinyAssert::same($after, $order->meta[$state_key], "$description: order state");
+            $notes = implode("\n", $order->notes);
+            if ($note === null) {
+                TinyAssert::same('', $notes, "$description: notes");
+            } else {
+                TinyAssert::true(strpos($notes, $note) !== false, "$description: notes [$notes]");
+            }
+            $refunds = array_values(array_filter($gateway->sent, static function ($s) {
+                return $s['endpoint'] === '/v1/order/two-1/refund';
+            }));
+            TinyAssert::same($sent ? 1 : 0, count($refunds), "$description: refunds sent");
+            TinyAssert::same(count($refunds), count($gateway->sent), "$description: nothing else sent");
+        }
+    }
+
+    /** Only a refund not yet paid out is sent, and of those the newest, wherever it sits in the order's list. */
+    private static function testARefundSendsTheNewestUnpaidRefundRecord(): void
+    {
+        // [refund records, refund id sent (null: none), why]
+        $cases = [
+            [[self::refundRecord(97, 5), self::refundRecord(99, 9), self::refundRecord(98, 7)], 99, 'the newest is sent though it is not last'],
+            [[self::refundRecord(99, 9, 29.0, true), self::refundRecord(98, 7)], 98, 'a refund already paid out is passed over, however new'],
+            [[self::refundRecord(97, 5, 29.0, true)], null, 'every refund paid out: nothing to send'],
+        ];
+        foreach ($cases as [$records, $id, $description]) {
+            self::reset();
+            $gateway = self::recordingGateway();
+            $order = self::exampleOrder();
+            $order->refunds = $records;
+            $gateway->process_refund(42);
+            TinyAssert::same($id === null ? [] : ["refund_two-1_$id"], array_column($gateway->sent, 'idempotency_key'), "$description: refund sent");
+        }
+    }
+
+    /** The status change to Refunded sends the refund unless Two has refunded the whole order already, and a refusal is noted. */
+    private static function testARefundedStatusSendsTheRefundOnceAndNotesItsRefusal(): void
+    {
+        $state_key = WC_Twoinc_Brand::meta_key('order_state');
+        // [state before, status (0: no answer), refunds sent, note, why]
+        $cases = [
+            ['FULFILLED', 200, 1, 'Invoice has been partially refunded', 'a fulfilled order set to Refunded'],
+            ['REFUNDED', 200, 0, null, 'an order Two has already fully refunded is not refunded again'],
+            ['FULFILLED', 400, 1, 'Could not initiate refund with Two.', 'Two\'s refusal is written to the order'],
+        ];
+        $prop = new ReflectionProperty(WC_Twoinc::class, 'instance');
+        $prop->setAccessible(true);
+        foreach ($cases as [$before, $status, $sent, $note, $description]) {
+            self::reset();
+            $gateway = self::recordingGateway($status, $status === 200 ? null : '{"error_details":"Order is not in a valid state"}');
+            $order = self::exampleOrder();
+            $order->meta[$state_key] = $before;
+            $order->refunds = [self::refundRecord(99, 1)];
+            $order->notes = [];
+            $prop->setValue(null, $gateway);
+            try {
+                WC_Twoinc::on_order_status_changed(42, 'completed', 'refunded');
+            } finally {
+                $prop->setValue(null, null);
+            }
+            TinyAssert::same(array_fill(0, $sent, '/v1/order/two-1/refund'), array_column($gateway->sent, 'endpoint'), "$description: sent");
+            $notes = implode("\n", $order->notes);
+            TinyAssert::same($note === null, $notes === '', "$description: notes [$notes]");
+            if ($note !== null) {
+                TinyAssert::true(strpos($notes, $note) !== false, "$description: notes [$notes]");
+            }
+        }
+    }
+
+    /** An item edit on the order screen's items box is sent to Two as an edit, and only those edits are. */
+    private static function testAdminItemEditsAreSentToTwo(): void
+    {
+        // [posted action (null: none), payment method, Two state, edit sent, totals recalculated first, why]
+        $two = WC_Twoinc_Brand::get('gateway_id');
+        $cases = [
+            ['woocommerce_add_order_item', $two, 'VERIFIED', true, true, 'an item added'],
+            ['woocommerce_remove_order_item', $two, 'VERIFIED', true, false, 'an item removed'],
+            ['woocommerce_save_order_items', $two, 'VERIFIED', true, false, 'the items saved'],
+            ['woocommerce_add_order_fee', $two, 'VERIFIED', true, false, 'a fee added'],
+            ['woocommerce_add_order_shipping', $two, 'VERIFIED', true, false, 'shipping added'],
+            ['woocommerce_calc_line_taxes', $two, 'VERIFIED', true, false, 'taxes recalculated'],
+            ['woocommerce_add_order_note', $two, 'VERIFIED', false, false, 'an action that changes no item'],
+            [null, $two, 'VERIFIED', false, false, 'the items box rendered with nothing posted'],
+            ['woocommerce_save_order_items', 'bacs', 'VERIFIED', false, false, 'another gateway\'s order'],
+            ['woocommerce_save_order_items', $two, 'FULFILLED', false, false, 'an order Two has fulfilled takes no edit'],
+            ['woocommerce_save_order_items', $two, 'REFUNDED', false, false, 'nor does a refunded one'],
+        ];
+        foreach ($cases as [$action, $method, $state, $edited, $recalculated, $description]) {
+            self::reset();
+            remove_all_filters('woocommerce_admin_order_items_after_line_items');
+            $gateway = self::recordingGateway();
+            $order = self::exampleOrder();
+            $order->payment_method = $method;
+            $order->meta[WC_Twoinc_Brand::meta_key('order_state')] = $state;
+            if ($action !== null) {
+                $_POST = ['action' => $action];
+            }
+            $gateway->after_order_item_update($order);
+            TinyAssert::same($edited ? ['/v1/order/two-1'] : [], array_column($gateway->sent, 'endpoint'), "$description: edit sent");
+            TinyAssert::same($recalculated ? 1 : 0, $order->calculated, "$description: totals recalculated");
+            // The items box is reloaded so the admin sees the order as Two now holds it.
+            TinyAssert::same($edited, has_filter('woocommerce_admin_order_items_after_line_items'), "$description: items box reload");
+        }
+        remove_all_filters('woocommerce_admin_order_items_after_line_items');
+    }
+
+    /**
+     * An order with no company number on it has the buyer read back from Two before an edit is built; an edit
+     * Two's order cannot be read for is not sent, and the order says why.
+     */
+    private static function testAnEditReadsTheBuyerFromTwoWhenTheOrderLacksIt(): void
+    {
+        $buyer = [
+            'id' => 'two-1', 'line_items' => [], 'refunds' => [],
+            'buyer' => ['company' => ['organization_number' => '987654321']],
+            'buyer_department' => 'Ops', 'buyer_project' => 'P-1', 'buyer_purchase_order_number' => 'PO-7',
+            'invoice_details' => ['invoice_emails' => ['ap@buyer.example']],
+        ];
+        $no_number = $buyer;
+        $no_number['buyer']['company']['organization_number'] = '';
+        // [Two order id, Two's order (null: 404), edit sent, note, why]
+        $cases = [
+            ['two-1', $buyer, true, null, 'the buyer is read from Two and the edit sent'],
+            ['two-1', null, false, 'Unable to retrieve the order payment information', 'Two\'s order cannot be read'],
+            ['two-1', $no_number, false, 'Missing company ID. Please contact Two support with order ID: two-1', 'Two\'s order carries no company number'],
+            ['', $buyer, false, 'Unable to retrieve the order information.', 'no Two order id on the order'],
+        ];
+        foreach ($cases as [$two_id, $two_order, $edited, $note, $description]) {
+            self::reset();
+            $gateway = self::recordingGateway();
+            $gateway->two_order = $two_order;
+            $order = self::exampleOrder();
+            $order->meta[WC_Twoinc_Brand::prefixed_name('order_id')] = $two_id;
+            unset($order->meta['company_id']);
+            $order->notes = [];
+            $_POST = ['action' => 'woocommerce_save_order_items'];
+            $gateway->after_order_item_update($order);
+            $edits = array_values(array_filter($gateway->sent, static function ($s) {
+                return $s['endpoint'] === '/v1/order/two-1';
+            }));
+            TinyAssert::same($edited ? 1 : 0, count($edits), "$description: edit sent");
+            TinyAssert::same($two_id === '' ? [] : ['/v1/order/two-1'], array_slice($gateway->reads, 0, 1), "$description: Two's order read first");
+            $notes = implode("\n", $order->notes);
+            if ($note !== null) {
+                TinyAssert::true(strpos($notes, $note) !== false, "$description: notes [$notes]");
+                TinyAssert::true(!isset($order->meta['company_id']), "$description: no company number adopted");
+                continue;
+            }
+            TinyAssert::same(
+                ['987654321', 'Ops', 'P-1', 'PO-7', ['ap@buyer.example']],
+                [$order->meta['company_id'], $order->meta['department'], $order->meta['project'], $order->meta['purchase_order_number'], $order->meta['_invoice_emails']],
+                "$description: buyer kept on the order"
+            );
+            TinyAssert::same(
+                ['Ops', 'P-1', 'PO-7'],
+                [$edits[0]['payload']['buyer_department'] ?? null, $edits[0]['payload']['buyer_project'] ?? null, $edits[0]['payload']['buyer_purchase_order_number'] ?? null],
+                "$description: the edit carries what Two holds"
+            );
+        }
+    }
+
+    /**
+     * XFAIL, a known bug: an order placed under the pre-rename meta keys holds its reference only under
+     * `_tillit_order_reference`. get_save_twoinc_meta() falls back to it with `??`, but get_meta() answers ''
+     * for a missing key, never null, so the fallback cannot fire and the edit is built with an empty reference.
+     * Fails loudly once the fallback works, so the marker is removed with the fix.
+     */
+    private static function testALegacyOrderReferenceIsReadForAnEdit(): void
+    {
+        $gateway = self::recordingGateway();
+        $order = self::exampleOrder();
+        unset($order->meta[WC_Twoinc_Brand::meta_key('order_reference')]);
+        $order->meta['_tillit_order_reference'] = 'legacy-ref';
+        $read = new ReflectionMethod(WC_Twoinc::class, 'get_save_twoinc_meta');
+        $read->setAccessible(true);
+        $meta = $read->invoke($gateway, $order);
+        if (($meta['order_reference'] ?? null) === 'legacy-ref') {
+            throw new RuntimeException('XFAIL now passes: the legacy order reference is read; drop the XFAIL marker');
+        }
+        TinyAssert::same('', $meta['order_reference'], 'the known bug changed shape');
+        print("XFAIL OrderPostprocessingSpec::testALegacyOrderReferenceIsReadForAnEdit (get_meta() answers '' so the `??` fallback never fires)\n");
     }
 
     private static function testEveryWriteSendsItsIdempotencyKey(): void
