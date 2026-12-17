@@ -422,7 +422,7 @@ final class BrandConfigSpec
             'testApiProxyCompanyLookupRelaysPostcodesAsTheirCountryWritesThem',
             'testApiProxyEveryEndpointAuthenticatesWithTheApiKey',
             'testApiProxyPaymentTermsResolvesTheMerchantServerSide',
-            'testTwo27751OrderIntentDropsACompanyNameAsTheNumber',
+            'testTwo27751OrderIntentRefusesACompanyNameAsTheNumber',
             'testApiProxyOrderIntentPostsTheDecodedBodyOrRefuses',
             'testApiProxyReportsWhatItCouldNotRelayAsAServerError',
             'testApiProxyOrderIntentResolvesTheMerchantServerSide',
@@ -17434,13 +17434,14 @@ final class BrandConfigSpec
         TinyAssert::same([], $gateway->calls[0]['params']);
     }
 
-    /** TWO-27751: a company name posted as the number reaches order intent as no number. */
-    private static function testTwo27751OrderIntentDropsACompanyNameAsTheNumber(): void
+    /** TWO-27751: a company name posted as the number never reaches order intent. */
+    private static function testTwo27751OrderIntentRefusesACompanyNameAsTheNumber(): void
     {
         foreach ([
-            ['Examplebakery', false, 'the company name as the number is dropped'],
+            ['Examplebakery', false, 'the company name as the number is refused'],
             ['923456789', true, 'a real number still goes out'],
-        ] as [$number, $kept, $what]) {
+            ['', true, 'an empty number, sent while the sole-trader flow decides, still goes out'],
+        ] as [$number, $relayed, $what]) {
             $gateway = self::proxyGateway();
             $_POST = ['intent' => json_encode(['buyer' => ['company' => [
                 'company_name' => 'Examplebakery',
@@ -17448,8 +17449,8 @@ final class BrandConfigSpec
             ]]])];
             self::runProxyHandler($gateway, 'ajax_order_intent');
             $_POST = [];
-            $company = $gateway->calls[0]['payload']['buyer']['company'] ?? [];
-            TinyAssert::same($kept ? $number : null, $company['organization_number'] ?? null, $what);
+            $sent = $gateway->calls[0]['payload']['buyer']['company']['organization_number'] ?? null;
+            TinyAssert::same($relayed ? $number : null, $sent, $what);
         }
     }
 
