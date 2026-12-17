@@ -177,6 +177,14 @@ if (!class_exists('WC_Twoinc_Api_Proxy')) {
                 wp_send_json_error('Buyer country not supported');
                 return;
             }
+            // A number that cannot be one goes out as no number (TWO-27751).
+            if (is_array($company) && array_key_exists('organization_number', $company)) {
+                $org_number = is_scalar($company['organization_number']) ? (string) $company['organization_number'] : '';
+                $org_name = is_scalar($company['company_name'] ?? null) ? (string) $company['company_name'] : '';
+                if (!WC_Twoinc_Helper::is_usable_org_number_candidate($org_number, $org_name)) {
+                    unset($posted['buyer']['company']['organization_number'], $company['organization_number']);
+                }
+            }
             // The term chip posted with the intent, so the cart's surcharge fee can read it this request.
             $posted_term = (int) ($_POST[WC_Twoinc_Payment_Terms::TERM_FIELD] ?? 0);
             WC_Twoinc_Payment_Terms::hold_term_for_request($gateway, $posted_term);

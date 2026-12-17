@@ -6731,15 +6731,17 @@ if (!class_exists('WC_Twoinc')) {
                 $shipping_company_id = array_key_exists('shipping_company_id', $_POST)
                     ? sanitize_text_field($_POST['shipping_company_id'])
                     : '';
-                if ($shipping_company_id !== '') {
+                $shipping_company = array_key_exists('shipping_company', $_POST)
+                    ? sanitize_text_field($_POST['shipping_company'])
+                    : '';
+                $shipping_company_display = array_key_exists('shipping_company_display', $_POST)
+                    ? sanitize_text_field($_POST['shipping_company_display'])
+                    : '';
+                $shipping_company_name = $shipping_company !== '' ? $shipping_company : $shipping_company_display;
+                // The delivery number passes the same rule (TWO-27751).
+                if (WC_Twoinc_Helper::is_usable_org_number_candidate($shipping_company_id, $shipping_company_name)) {
                     $company_id = $shipping_company_id;
-                    $shipping_company = array_key_exists('shipping_company', $_POST)
-                        ? sanitize_text_field($_POST['shipping_company'])
-                        : '';
-                    $shipping_company_display = array_key_exists('shipping_company_display', $_POST)
-                        ? sanitize_text_field($_POST['shipping_company_display'])
-                        : '';
-                    $company_name = $shipping_company !== '' ? $shipping_company : $shipping_company_display;
+                    $company_name = $shipping_company_name;
                 }
             }
             $invoice_email = array_key_exists('invoice_email', $_POST) ? sanitize_text_field($_POST['invoice_email']) : '';

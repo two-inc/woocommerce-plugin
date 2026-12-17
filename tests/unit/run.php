@@ -422,6 +422,7 @@ final class BrandConfigSpec
             'testApiProxyCompanyLookupRelaysPostcodesAsTheirCountryWritesThem',
             'testApiProxyEveryEndpointAuthenticatesWithTheApiKey',
             'testApiProxyPaymentTermsResolvesTheMerchantServerSide',
+            'testTwo27751OrderIntentDropsACompanyNameAsTheNumber',
             'testApiProxyOrderIntentPostsTheDecodedBodyOrRefuses',
             'testApiProxyReportsWhatItCouldNotRelayAsAServerError',
             'testApiProxyOrderIntentResolvesTheMerchantServerSide',
@@ -17431,6 +17432,25 @@ final class BrandConfigSpec
         TinyAssert::same('/companies/v2/supported-countries', $gateway->calls[0]['endpoint']);
         TinyAssert::same('GET', $gateway->calls[0]['method']);
         TinyAssert::same([], $gateway->calls[0]['params']);
+    }
+
+    /** TWO-27751: a company name posted as the number reaches order intent as no number. */
+    private static function testTwo27751OrderIntentDropsACompanyNameAsTheNumber(): void
+    {
+        foreach ([
+            ['Examplebakery', false, 'the company name as the number is dropped'],
+            ['923456789', true, 'a real number still goes out'],
+        ] as [$number, $kept, $what]) {
+            $gateway = self::proxyGateway();
+            $_POST = ['intent' => json_encode(['buyer' => ['company' => [
+                'company_name' => 'Examplebakery',
+                'organization_number' => $number,
+            ]]])];
+            self::runProxyHandler($gateway, 'ajax_order_intent');
+            $_POST = [];
+            $company = $gateway->calls[0]['payload']['buyer']['company'] ?? [];
+            TinyAssert::same($kept ? $number : null, $company['organization_number'] ?? null, $what);
+        }
     }
 
     private static function testApiProxyOrderIntentPostsTheDecodedBodyOrRefuses(): void
