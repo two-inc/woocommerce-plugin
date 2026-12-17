@@ -14,7 +14,7 @@ PHP/WordPress/WooCommerce
 
 - Use PHP 7.4+ features when appropriate (e.g., typed properties, arrow functions).
 - Follow WordPress PHP Coding Standards.
-- Use strict typing when possible: `declare(strict_types=1);`
+- `tests/unit/` declares `strict_types=1`; no file under `class/` or the plugin entry file does, so match the file you are in.
 - Utilize WordPress core functions and APIs when available.
 - File structure: Follow WordPress theme and plugin directory structures and naming conventions.
 - Implement proper error handling and logging:
@@ -29,9 +29,9 @@ PHP/WordPress/WooCommerce
 
 Dependencies
 
-- WordPress (latest stable version)
-- WooCommerce (latest stable version)
-- Composer for dependency management (when building advanced plugins or themes)
+- Declared floors: PHP 7.4 and WordPress 6.0 (`readme.txt`), WooCommerce 7.6 (`readme.txt` and the plugin header).
+  CI reads the versions it tests from upstream with `dev/support-matrix.sh`; never hard-code a version list.
+- No Composer and no runtime dependency beyond WordPress and WooCommerce. `package.json` is a dev-only manifest for Jest.
 
 WordPress and WooCommerce Best Practices
 
@@ -40,7 +40,8 @@ WordPress and WooCommerce Best Practices
 - Use WordPress's built-in user roles and capabilities system.
 - Utilize WordPress's transients API for caching.
 - Implement background processing for long-running tasks using `wp_cron()`.
-- Use WordPress's built-in testing tools (WP_UnitTestCase) for unit tests.
+- Unit tests are the repo's own harness, not WP_UnitTestCase: `tests/unit/*Spec.php`, run by `php tests/unit/run.php`.
+  A new spec runs only once `tests/unit/run.php` `require`s it.
 - Implement proper internationalization and localization using WordPress i18n functions.
 - Implement proper security measures (CSRF tokens, data escaping, input sanitization).
 - Use `wp_enqueue_script()` and `wp_enqueue_style()` for proper asset management.
@@ -101,8 +102,8 @@ The Environment setting matches the other plugins
   after changing the setting, its declarations or that file, run
   `php dev/environment-parity.php --write` and commit the JSON. The siblings'
   JSON is fetched with `gh api` and compared as data; no sibling code runs.
-  `environment-cases.json` and the script itself must be byte-identical in all
-  three, so change them in all three, in step.
+  `tests/unit/fixtures/environment-cases.json` and the script itself must be
+  byte-identical in all three, so change them in all three, in step.
 - A PR reads each sibling at the PR's branch name when the sibling has that
   branch, and then a missing snapshot fails: push a paired change under the same
   branch name in all three repos. Otherwise it reads the sibling's `staging`, as
@@ -183,6 +184,37 @@ it. Check before pushing:
 
 The expected top level is `assets brands class languages readme.txt templates
 tillit-payment-gateway.php uninstall.php views`.
+
+The release zip is checked on every PR too: the Artefact allowlist workflow
+builds it the way `deploy.yaml` does and fails on any top-level entry
+`.release-allowlist` does not name. A new shipped top-level path goes into
+`.release-allowlist` in the same change.
+
+## Working in this repository
+
+- What it is: the Two B2B invoice payment gateway for WooCommerce, published on
+  wordpress.org as `tillit-payment-gateway`. Entry point
+  `tillit-payment-gateway.php`; PHP in `class/`, browser JS in `assets/js/`,
+  checkout views in `views/` and `templates/`, brand config in `brands/`, catalogues in `languages/`.
+- Run it: `cp .env.example .env && make install` starts WordPress, WooCommerce
+  and MariaDB in Docker at http://localhost:8888 (admin `exampleuser@two.inc` /
+  `examplepassword123`). README "Set up Wordpress for local development" covers
+  environments, keys and troubleshooting.
+- Test before pushing: `php tests/unit/run.php` (or `make test-unit`),
+  `make test-js` (Jest, Node 20+), `make phpcs`, `make phpstan`, and
+  `pre-commit run --all-files` (prettier and php-lint). The Playwright e2e
+  suite needs staging secrets; see README "E2E tests".
+- CI on a PR: Unit tests (PHP per supported minor, plus Jest), Static analysis
+  (phpcs, phpstan, catalogue check), Style (pre-commit), Tests (e2e matrix),
+  Upgrade smoke, Makefile parity (when the Makefile or the dev scripts it calls
+  change), Environment parity, Artefact allowlist,
+  Version preview and Version bump, and Deploy's php-lint on PRs into `main`.
+- Branches: PRs target `staging`, the default branch. CI computes the version
+  from the PR's conventional-commit types and commits it onto the PR branch; do
+  not bump by hand (`make bump` only previews). A release is a `staging` into
+  `main` PR titled `Release <version>`, merged with a merge commit; `release.yml`
+  tags it, `deploy.yaml` publishes to wordpress.org, and `merge-back.yml`
+  fast-forwards `staging`. README "Versioning and releasing" has the detail.
 
 ## Task-specific guides
 
