@@ -10,6 +10,7 @@ docker/ export-ignore
 docs/ export-ignore
 snippets/ export-ignore
 tests/ export-ignore
+node_modules/ export-ignore
 
 # Files to ignore
 .distignore export-ignore
