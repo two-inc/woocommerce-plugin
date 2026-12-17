@@ -17437,11 +17437,12 @@ final class BrandConfigSpec
     /** TWO-27751: a company name posted as the number never reaches order intent. */
     private static function testTwo27751OrderIntentRefusesACompanyNameAsTheNumber(): void
     {
-        foreach ([
+        $cases = [
             ['Examplebakery', false, 'the company name as the number is refused'],
             ['923456789', true, 'a real number still goes out'],
             ['', true, 'an empty number, sent while the sole-trader flow decides, still goes out'],
-        ] as [$number, $relayed, $what]) {
+        ];
+        foreach ($cases as [$number, $relayed, $what]) {
             $gateway = self::proxyGateway();
             $_POST = ['intent' => json_encode(['buyer' => ['company' => [
                 'company_name' => 'Examplebakery',
