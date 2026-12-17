@@ -574,6 +574,10 @@ if (!class_exists('WC_Twoinc_Checkout')) {
          */
         public static function remember_captured_company($company_id, $company_name, $country = '')
         {
+            // Never replay a number that cannot be one (TWO-27751).
+            if (!WC_Twoinc_Helper::is_usable_org_number_candidate($company_id, $company_name)) {
+                $company_id = '';
+            }
             if ((string) $company_id === '' && (string) $company_name === '') {
                 self::forget_captured_company();
                 return;

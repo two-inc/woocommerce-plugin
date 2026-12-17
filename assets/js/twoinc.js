@@ -3426,9 +3426,9 @@ let twoincDomHelper = {
     const metaId = remembered.company_id;
     const domName = twoincCompanyCapture.nameField().val();
     let domId = twoincCompanyCapture.numberField().val();
-    // WooCommerce renders `#company_id` from an earlier order, which may have
-    // carried the company name as its number. Cleared, so it is never sent
-    // (TWO-27751).
+    // `#company_id` can arrive pre-filled, by WooCommerce, the browser or another
+    // extension, with the company name as its number. Cleared, so it is never
+    // sent (TWO-27751).
     if (domId && !twoincUtilHelper.isUsableOrgNumberCandidate(domId, domName)) {
       twoincCompanyCapture.numberField().val("");
       domId = "";

@@ -651,8 +651,11 @@ if (!class_exists('WC_Twoinc_Helper')) {
                 return true;
             }
 
+            // Unicode-aware like the script's toLowerCase() where mbstring is loaded.
+            $lower = function_exists('mb_strtolower') ? 'mb_strtolower' : 'strtolower';
+
             return preg_match('/\d/', $candidate) === 1
-                && strtolower($candidate) !== strtolower(trim((string) $company_name));
+                && $lower($candidate) !== $lower(trim((string) $company_name));
         }
 
         /**

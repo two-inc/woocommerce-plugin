@@ -18939,6 +18939,7 @@ final class CaptureMemorySpec
             'testTheMerchantSetCompanyTakesTheBuyersSavedCountry',
             'testTheOrgNumberCandidateRule',
             'testTwo27751AProfileCompanyNameIsNotReplayed',
+            'testTwo27751ACapturedCompanyNameIsNotRemembered',
             'testTheOrderBeingPaidReplaysNoCountry',
             'testTheCaptureFieldsAreNeverKeptOnTheCustomer',
             'testTheCaptureFieldsAreNeverPrefilled',
@@ -19196,6 +19197,7 @@ final class CaptureMemorySpec
             ['12345678', '12345678', false, 'digits equal to the company name are rejected'],
             [' 12345678 ', '12345678', false, 'digits equal to the name after trimming are rejected'],
             ['Ab12345', 'AB12345', false, 'the name comparison ignores case'],
+            ['Äb12345', 'äB12345', false, 'the name comparison ignores case beyond ASCII'],
         ];
         foreach ($cases as [$candidate, $name, $expected, $description]) {
             TinyAssert::same($expected, WC_Twoinc_Helper::is_usable_org_number_candidate($candidate, $name), $description);
@@ -19226,6 +19228,32 @@ final class CaptureMemorySpec
             TinyAssert::same($expected, $rendered['company_id'], $description);
             TinyAssert::same($profile_name, $rendered['billing_company'], $description . ': the name is still replayed');
             self::reset();
+        }
+    }
+
+    /**
+     * TWO-27751. Given a capture posted with the company name as its number; When the checkout renders;
+     * Then no number is replayed, and the name still is.
+     */
+    private static function testTwo27751ACapturedCompanyNameIsNotRemembered(): void
+    {
+        $cases = [
+            ['Examplebakery', '', 'the company name posted as the number is not remembered'],
+            ['923456789', '923456789', 'control: a real number is remembered'],
+        ];
+        foreach ($cases as [$posted_id, $expected, $description]) {
+            self::liveCart();
+            $saved = $_POST;
+            $_POST = ['company_id' => $posted_id, 'company_name' => 'Examplebakery', 'country' => 'NL'];
+            try {
+                WC_Twoinc_Checkout::ajax_remember_company();
+                $rendered = self::bootstrap();
+                TinyAssert::same($expected, $rendered['company_id'], $description);
+                TinyAssert::same('Examplebakery', $rendered['billing_company'], $description . ': the name is still replayed');
+            } finally {
+                $_POST = $saved;
+                self::reset();
+            }
         }
     }
 
