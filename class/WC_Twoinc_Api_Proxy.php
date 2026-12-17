@@ -179,7 +179,8 @@ if (!class_exists('WC_Twoinc_Api_Proxy')) {
             }
             // A number that cannot be one is refused, not relayed (TWO-27751). An
             // empty one passes: the sole-trader flow sends that while it decides.
-            // 4xx, not a 200 error, so the browser does not cache a decline.
+            // The browser caches the 400 as a decline for this exact body, which
+            // is right: that body is always refused.
             $org_number = is_array($company) && is_scalar($company['organization_number'] ?? null)
                 ? trim((string) $company['organization_number'])
                 : '';
