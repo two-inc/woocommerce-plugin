@@ -14,6 +14,8 @@ final class PendingRecoverySpec
             'testStateMapping',
             'testEachTriggerActsOnEachState',
             'testTheBuyerReturnRedirects',
+            'testTheBuyerReturnIsAuthenticatedBeforeTwoIsRead',
+            'testTheBuyerReturnIsHandledOncePerRequest',
             'testTheDeclineReturn',
             'testTwoIsNotPreselectedAfterADecline',
             'testTheOrderNamesTheDeclineReturn',
@@ -27,6 +29,7 @@ final class PendingRecoverySpec
             'testTheOrderActionIsOfferedOnlyForAWaitingTwoOrder',
             'testTheOrderActionParksANotice',
             'testTheScheduledCheckIsRegisteredAndRemoved',
+            'testTheScheduledCheckWaitsForAKeyAndAMerchant',
         ];
         foreach ($tests as $test) {
             self::reset();
@@ -139,33 +142,38 @@ final class PendingRecoverySpec
 
     /**
      * Answers the order read with $two_order (HTTP $read_status, 0 for no response) and every write with
-     * $write_status, recording both.
+     * $write_status, recording both. $options overrides the stored settings, and `merchant_id` the merchant id.
      */
-    private static function gateway(?array $two_order, int $read_status = 200, int $write_status = 200)
+    private static function gateway(?array $two_order, int $read_status = 200, int $write_status = 200, array $options = [])
     {
-        return new class ($two_order, $read_status, $write_status) extends WC_Twoinc {
+        return new class ($two_order, $read_status, $write_status, $options) extends WC_Twoinc {
             public $icon = '';
             public $sent = [];
             private $two_order;
             private $read_status;
             private $write_status;
+            private $options;
+            private $merchant_id;
 
-            public function __construct(?array $two_order, int $read_status, int $write_status)
+            public function __construct(?array $two_order, int $read_status, int $write_status, array $options)
             {
                 $this->id = WC_Twoinc_Brand::get('gateway_id');
                 $this->two_order = $two_order;
                 $this->read_status = $read_status;
                 $this->write_status = $write_status;
+                $this->merchant_id = $options['merchant_id'] ?? 'mid';
+                unset($options['merchant_id']);
+                $this->options = $options + ['api_key' => 'key'];
             }
 
             public function get_merchant_id()
             {
-                return 'mid';
+                return $this->merchant_id;
             }
 
             public function get_option($key, $empty_value = null)
             {
-                return $key === 'api_key' ? 'key' : ($empty_value ?? '');
+                return $this->options[$key] ?? $empty_value ?? '';
             }
 
             public function make_request($endpoint, $payload = [], $method = 'POST', $params = [], $api_key_override = null, $timeout = 30, $idempotency_key = null)
@@ -451,6 +459,84 @@ final class PendingRecoverySpec
      * order is read from Two, closed as failed when Two will not take payment for it, and the buyer is sent to
      * choose another payment method: back to checkout in the browser holding their basket, to the cart elsewhere.
      */
+    /**
+     * Given a buyer's return to the confirmation URL; When its order reference or security token is not that
+     * order's own; Then the page refuses before Two is read and nothing is paid. Where the merchant turned the
+     * token check off, the order reference is the one check left, and it still holds.
+     */
+    private static function testTheBuyerReturnIsAuthenticatedBeforeTwoIsRead(): void
+    {
+        $method = new ReflectionMethod(WC_Twoinc::class, 'process_confirmation');
+        $method->setAccessible(true);
+        $thanks = 'https://shop.example/thanks';
+        $refused = 'wp_die: The security code is not valid.';
+        $own = wp_create_nonce(WC_Twoinc_Brand::prefixed_name('confirm_42'));
+        $other = wp_create_nonce(WC_Twoinc_Brand::prefixed_name('confirm_43'));
+        // [order reference, token, skip the token check, expected URL or wp_die text, description]
+        $cases = [
+            ['ref', $own, 'no', $thanks, 'the order\'s own reference and token: placed'],
+            ['other-ref', $own, 'no', $refused, 'another checkout\'s reference'],
+            ['', $own, 'no', $refused, 'an empty reference'],
+            ['ref', $other, 'no', $refused, 'a token minted for another order'],
+            ['ref', 'forged', 'no', $refused, 'a forged token'],
+            ['ref', 'forged', 'yes', $thanks, 'token check off: the order\'s own reference places it'],
+            ['other-ref', $own, 'yes', $refused, 'token check off: another checkout\'s reference is still refused'],
+            ['', 'forged', 'yes', $refused, 'token check off: an empty reference is still refused'],
+        ];
+        foreach ($cases as [$reference, $token, $skip, $expected, $description]) {
+            self::reset();
+            $order = self::order();
+            $gateway = self::gateway(['id' => 'two-1', 'state' => 'VERIFIED'], 200, 200, ['skip_confirm_auth' => $skip]);
+            $_REQUEST = [
+                'order_id' => '42',
+                WC_Twoinc_Brand::prefixed_name('order_reference') => $reference,
+                WC_Twoinc_Brand::prefixed_name('csrf_token') => $token,
+            ];
+            try {
+                $url = $method->invoke($gateway);
+            } catch (RuntimeException $e) {
+                $url = 'wp_die: ' . $e->getMessage();
+            }
+            $placed = $expected === $thanks;
+            TinyAssert::same($expected, $url, $description);
+            TinyAssert::same($placed, $gateway->calls() !== [], "$description: reads Two");
+            TinyAssert::same($placed ? 1 : 0, $order->paid, "$description: paid");
+        }
+    }
+
+    /**
+     * Given a valid confirmation URL; When the order was not paid with Two, or the return was already handled in
+     * this request; Then Two is not read and nothing is paid again.
+     */
+    private static function testTheBuyerReturnIsHandledOncePerRequest(): void
+    {
+        $method = new ReflectionMethod(WC_Twoinc::class, 'process_confirmation');
+        $method->setAccessible(true);
+        $request = [
+            'order_id' => '42',
+            WC_Twoinc_Brand::prefixed_name('order_reference') => 'ref',
+            WC_Twoinc_Brand::prefixed_name('csrf_token') => wp_create_nonce(WC_Twoinc_Brand::prefixed_name('confirm_42')),
+        ];
+
+        $order = self::order();
+        $order->payment_method = 'bacs';
+        $gateway = self::gateway(['id' => 'two-1', 'state' => 'VERIFIED']);
+        $_REQUEST = $request;
+        TinyAssert::same(null, $method->invoke($gateway), 'an order paid another way is left to its own gateway');
+        TinyAssert::same([], $gateway->calls(), 'an order paid another way: Two is not read');
+        TinyAssert::same(0, $order->paid, 'an order paid another way: not paid here');
+
+        self::reset();
+        $order = self::order();
+        $gateway = self::gateway(['id' => 'two-1', 'state' => 'VERIFIED']);
+        $_REQUEST = $request;
+        TinyAssert::same('https://shop.example/thanks', $method->invoke($gateway), 'the first run places the order');
+        $calls = $gateway->calls();
+        TinyAssert::same(null, $method->invoke($gateway), 'the second run in the same request does nothing');
+        TinyAssert::same($calls, $gateway->calls(), 'the second run sends nothing to Two');
+        TinyAssert::same(1, $order->paid, 'paid once');
+    }
+
     private static function testTheDeclineReturn(): void
     {
         $method = new ReflectionMethod(WC_Twoinc::class, 'process_decline_return');
@@ -964,5 +1050,34 @@ final class PendingRecoverySpec
         $gateway = self::gateway(null);
         $gateway->on_deactivate_plugin();
         TinyAssert::true(empty($GLOBALS['__twoinc_test_as_scheduled']['twoinc_check_pending_orders']), 'deactivation removes it');
+    }
+
+    /**
+     * Given a shop with no API key or no merchant id; When the scheduled pending-order check fires; Then it queries
+     * no orders and asks Two nothing.
+     */
+    private static function testTheScheduledCheckWaitsForAKeyAndAMerchant(): void
+    {
+        // [settings, candidate queries run, description]
+        $cases = [
+            [['api_key' => ''], 0, 'no API key'],
+            [['merchant_id' => ''], 0, 'no merchant id'],
+            [[], 2, 'a configured shop runs both candidate queries'],
+        ];
+        foreach ($cases as [$options, $queries, $description]) {
+            self::reset();
+            $order = self::order();
+            $GLOBALS['__twoinc_test_wc_get_orders'] = [[42], []];
+            $gateway = self::gateway(['id' => 'two-1', 'state' => 'UNVERIFIED'], 200, 200, $options);
+            self::setInstance($gateway);
+            try {
+                WC_Twoinc_Pending_Recovery::run_scheduled_check();
+            } finally {
+                self::setInstance(null);
+            }
+            TinyAssert::same($queries, count($GLOBALS['__twoinc_test_wc_get_orders_args']), "$description: queries");
+            TinyAssert::same($queries > 0, $gateway->calls() !== [], "$description: reads Two");
+            TinyAssert::same('pending', $order->status, "$description: the order is left waiting");
+        }
     }
 }
