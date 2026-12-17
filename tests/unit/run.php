@@ -18937,6 +18937,8 @@ final class CaptureMemorySpec
             'testTheCaptureCountryIsRememberedWithIt',
             'testACaptureRememberedWithNoCountryReplaysNone',
             'testTheMerchantSetCompanyTakesTheBuyersSavedCountry',
+            'testTheOrgNumberCandidateRule',
+            'testTwo27751AProfileCompanyNameIsNotReplayed',
             'testTheOrderBeingPaidReplaysNoCountry',
             'testTheCaptureFieldsAreNeverKeptOnTheCustomer',
             'testTheCaptureFieldsAreNeverPrefilled',
@@ -19173,6 +19175,58 @@ final class CaptureMemorySpec
         TinyAssert::same(self::CAPTURED['company_id'], $rendered['company_id'], 'the number still reaches the browser');
         TinyAssert::same('', $rendered['company_country'] ?? null, 'with no country, which the browser refuses to replay');
         self::reset();
+    }
+
+    /** [candidate, company name, usable, description]: the organisation-number candidate rule (TWO-27751). */
+    private static function testTheOrgNumberCandidateRule(): void
+    {
+        $cases = [
+            ['Example Trading Ltd', 'Other Name', false, 'a company name is rejected'],
+            ['Examplebakery', 'Examplebakery', false, 'a one-word company name is rejected'],
+            ['Examplebakery', 'Examplebakery BV', false, 'a word with no digit is rejected'],
+            ['12345678', 'Example BV', true, 'a NL KVK number is kept'],
+            ['123456789', 'Example AS', true, 'a NO organisation number is kept'],
+            ['SC123456', 'Example Ltd', true, 'a GB company number is kept'],
+            ['HRB 12345', 'Example GmbH', true, 'a DE register number is kept'],
+            ['TWO:abc', 'Example', true, 'a TWO: identifier is kept'],
+            ['two:abc', 'Example', true, 'a lower-case two: identifier is kept'],
+            ['', 'Example', false, 'empty is rejected'],
+            ['   ', 'Example', false, 'whitespace only is rejected'],
+            [null, 'Example', false, 'no value is rejected'],
+            ['12345678', '12345678', false, 'digits equal to the company name are rejected'],
+            [' 12345678 ', '12345678', false, 'digits equal to the name after trimming are rejected'],
+            ['Ab12345', 'AB12345', false, 'the name comparison ignores case'],
+        ];
+        foreach ($cases as [$candidate, $name, $expected, $description]) {
+            TinyAssert::same($expected, WC_Twoinc_Helper::is_usable_org_number_candidate($candidate, $name), $description);
+        }
+    }
+
+    /**
+     * TWO-27751. Given a "Billing company ID" profile field holding the company name; When the checkout renders;
+     * Then no number reaches the browser, so none is restored or sent and the buyer picks their company.
+     */
+    private static function testTwo27751AProfileCompanyNameIsNotReplayed(): void
+    {
+        $cases = [
+            ['Examplebakery', 'Examplebakery', '', 'the company name in the id field is not replayed'],
+            ['Example Trading', 'Example Trading Ltd', '', 'a name with no digit is not replayed'],
+            ['811223344', 'Examplebakery', '811223344', 'control: a real number is replayed'],
+        ];
+        foreach ($cases as [$profile_id, $profile_name, $expected, $description]) {
+            self::liveCart();
+            $GLOBALS['__twoinc_test_user_id'] = 7;
+            $GLOBALS['__twoinc_test_user_meta'] = [7 => [
+                WC_Twoinc_Brand::prefixed_name('company_id') => $profile_id,
+                WC_Twoinc_Brand::prefixed_name('billing_company') => $profile_name,
+                'billing_country' => 'NL',
+            ]];
+
+            $rendered = self::bootstrap();
+            TinyAssert::same($expected, $rendered['company_id'], $description);
+            TinyAssert::same($profile_name, $rendered['billing_company'], $description . ': the name is still replayed');
+            self::reset();
+        }
     }
 
     /** Given a merchant-set company; When the checkout renders; Then it is taken as the buyer's saved billing country's. */

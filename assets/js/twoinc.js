@@ -43,6 +43,24 @@ let twoincUtilHelper = {
   },
 
   /**
+   * Whether a company id from a free-text source (the "Billing company ID"
+   * profile field, or a value WooCommerce rendered into `#company_id`) can be
+   * used as an organisation number (TWO-27751). A merchant can type the company
+   * name there, and Two refuses it. Usable only when it starts with `TWO:` (in
+   * any case), or holds a digit and is not the company name. The server applies
+   * the same rule (`WC_Twoinc_Helper::is_usable_org_number_candidate()`).
+   */
+  isUsableOrgNumberCandidate: function (value, companyName) {
+    const text = twoincUtilHelper.blankToEmpty(value);
+    if (text === "") return false;
+    if (text.toUpperCase().startsWith("TWO:")) return true;
+    return (
+      /\d/.test(text) &&
+      text.toLowerCase() !== twoincUtilHelper.blankToEmpty(companyName).toLowerCase()
+    );
+  },
+
+  /**
    * Organisation number for DISPLAY only (TWO-25326): "" for a synthetic
    * identifier, so any "is there a number" truthiness check doubles as
    * suppression. The raw value still goes to `#company_id`, instance state
@@ -3316,6 +3334,17 @@ let twoincDomHelper = {
       company_id: twoincUtilHelper.blankToEmpty(meta.company_id),
       country: twoincUtilHelper.blankToEmpty(meta.company_country).toUpperCase()
     };
+    // A number that is no organisation number, such as the company name typed
+    // into the profile, is not replayed; the name alone still is (TWO-27751).
+    if (
+      remembered.company_id &&
+      !twoincUtilHelper.isUsableOrgNumberCandidate(
+        remembered.company_id,
+        remembered.billing_company
+      )
+    ) {
+      remembered.company_id = "";
+    }
     if (
       remembered.company_id &&
       !twoincUtilHelper.isSyntheticCompanyNumber(remembered.company_id) &&
@@ -3396,7 +3425,14 @@ let twoincDomHelper = {
     const metaName = remembered.billing_company;
     const metaId = remembered.company_id;
     const domName = twoincCompanyCapture.nameField().val();
-    const domId = twoincCompanyCapture.numberField().val();
+    let domId = twoincCompanyCapture.numberField().val();
+    // WooCommerce renders `#company_id` from an earlier order, which may have
+    // carried the company name as its number. Cleared, so it is never sent
+    // (TWO-27751).
+    if (domId && !twoincUtilHelper.isUsableOrgNumberCandidate(domId, domName)) {
+      twoincCompanyCapture.numberField().val("");
+      domId = "";
+    }
 
     // Both halves from one source, never a half from each — a tag mixing
     // one restore's name with another's number would describe a company
