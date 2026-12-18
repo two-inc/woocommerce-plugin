@@ -628,6 +628,37 @@ if (!class_exists('WC_Twoinc_Helper')) {
         }
 
         /**
+         * Whether a company id from a free-text source, such as the "Billing company
+         * ID" profile field, can be sent as an organisation number (TWO-27751). A
+         * merchant can type the company name there, and Two refuses it.
+         *
+         * Usable only when it starts with `TWO:` (in any case), or holds a digit and is
+         * not the company name. Anything else counts as no number, so the buyer is
+         * asked to pick their company. The checkout script applies the same rule
+         * (`twoincUtilHelper.isUsableOrgNumberCandidate()`).
+         *
+         * @param mixed $candidate
+         * @param mixed $company_name the company name beside it
+         * @return bool
+         */
+        public static function is_usable_org_number_candidate($candidate, $company_name)
+        {
+            $candidate = trim((string) $candidate);
+            if ($candidate === '') {
+                return false;
+            }
+            if (stripos($candidate, 'TWO:') === 0) {
+                return true;
+            }
+
+            // Unicode-aware like the script's toLowerCase() where mbstring is loaded.
+            $lower = function_exists('mb_strtolower') ? 'mb_strtolower' : 'strtolower';
+
+            return preg_match('/\d/', $candidate) === 1
+                && $lower($candidate) !== $lower(trim((string) $company_name));
+        }
+
+        /**
          * @param bool $is_refund refund line items carry negated amounts, so
          *                        the negative-discount guard below does not
          *                        apply to them.

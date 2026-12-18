@@ -26,11 +26,11 @@ wp plugin install tillit-payment-gateway --activate
 
 The version is computed from the change itself, not from the branch it lands on:
 
-| Change                | What happens                                                                                          |
-| --------------------- | ----------------------------------------------------------------------------------------------------- |
-| PR into `staging`     | The version is computed and committed onto the PR's own branch — `.github/workflows/version-bump.yml` |
-| merge into `staging`  | Nothing. The merge brings in the version its PR already computed.                                     |
-| `staging` into `main` | Nothing is computed. `main` tags the version already in the tree and cuts the Release.                |
+| Change                | What happens                                                                                                                                                                                                      |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PR into `staging`     | `Version preview` shows the computed version; `Version bump`, started when `Version preview` or `Version retarget` completes, commits it onto the PR's own branch and posts the required `version-current` status |
+| merge into `staging`  | Nothing. The merge brings in the version its PR already computed.                                                                                                                                                 |
+| `staging` into `main` | Nothing is computed. `main` tags the version already in the tree and cuts the Release.                                                                                                                            |
 
 With `M` the version on `origin/main` and `C` the version on the PR head, the
 PR's own commits (`origin/staging..HEAD`, `--no-merges`) are classified by
@@ -104,9 +104,23 @@ Navigate to <http://localhost:8888/> (set `WORDPRESS_PORT` in `.env` to publish
 it elsewhere, which is what lets a second stack run alongside this one).
 `make configure` re-applies the
 TWO\_\* env values to the gateway settings after you edit `.env` (run
-`make run` first so the container env is recreated). Other targets:
-`make logs`, `make stop`, `make clean` (full reset), `make test-unit`,
-`make format`.
+`make run` first so the container env is recreated). Other targets (`make help`
+lists them all):
+
+| Target                                   | What it does                                                                     |
+| ---------------------------------------- | -------------------------------------------------------------------------------- |
+| `make logs` / `make logs-wpcli`          | Tail the WordPress container, or the wpcli provisioning container                |
+| `make stop` / `make clean`               | Stop the stack, or remove it with its volumes (full reset)                       |
+| `make debug` / `make proxy`              | Start with Xdebug on port 9003, or run the FRP tunnel in the foreground          |
+| `make test-unit`                         | PHP unit harness (`tests/unit/run.php`) in a `php:8.2-cli` container             |
+| `make test-js`                           | Jest suite under `tests/js/`; needs Node 20+ on the host                         |
+| `make phpcs` / `make phpstan`            | The same PHP_CodeSniffer and PHPStan gates CI runs, in a `php:8.3-cli` container |
+| `make format`                            | `pre-commit run --all-files` (prettier and php-lint)                             |
+| `make checkout-renderer RENDERER=<name>` | Point `/checkout/` at the `blocks` or `classic` checkout                         |
+| `make bump`                              | Preview the version this branch's PR will land with (writes nothing)             |
+
+With PHP 7.4+ and Node 20+ on the host, the unit and JS suites also run without
+Docker: `php tests/unit/run.php` and `npm ci && npm run test:js`.
 
 The first provision shapes the shop (theme, products, permalinks, currency,
 country, gateway settings JSON) and records that it has. Later starts only repair what
@@ -114,8 +128,15 @@ is missing (WooCommerce, the admin user, the gateway plugin's activation) and
 re-apply the TWO\_\* env values, so shop settings changed by hand survive a
 restart. To reshape from `.env`, start from a clean stack (`make clean`).
 
-The default `.env` targets a locally running Checkout API backend
-(`portal.localhost`) — no additional setup required.
+`.env.example` sets `TWO_API_BASE_URL=http://portal.localhost/api`, a Two API
+running on your own machine (docker-compose maps `portal.localhost` to the
+host). Without one, set it to `https://api.staging.two.inc` and use a staging
+key, or remove the line so `make run` picks staging or sandbox for you (see
+below).
+
+The gateway settings are seeded from `docker/config/local.json` when it exists
+(it is gitignored) and otherwise from the tracked
+`docker/config/local.json.tpl`, by `dev/configure` on first start.
 
 ### The shop is up but serves no Two payment method
 
@@ -145,8 +166,10 @@ default; an unrecognised stored value resolves to Sandbox. There are also
 internal environments for the use of Two employees only. The stored mode is the
 environment the gateway talks to; the shop's hostname plays no part.
 
-`docker/config/local.json` seeds `checkout_env` as `sandbox`, so a bare
-`docker compose up` talks to sandbox. The developer overrides
+The seed config (`docker/config/local.json.tpl`) stores `checkout_env` as
+`sandbox`, so a stack with no `TWO_API_BASE_URL` talks to sandbox. When
+`TWO_API_BASE_URL` is set, `dev/configure` stores `production` and the
+override host decides the environment instead. The developer overrides
 `TWO_API_BASE_URL`, `TWO_CHECKOUT_BASE_URL` and `TWO_PORTAL_BASE_URL`, the
 names the other Two plugins use, apply only on a site whose WordPress
 environment type (`WP_ENVIRONMENT_TYPE`) is `local` or `development`;
@@ -157,10 +180,11 @@ whichever environment that resolves to. The old `TWOINC_DEV_API_HOST`,
 `TWOINC_DEV_CHECKOUT_HOST` and `TWOINC_DEV_PORTAL_HOST` names are still read
 for this release, with a deprecation line in the log.
 
-`make run` exports `TWO_API_BASE_URL` (staging for an `@two.inc` gcloud
-account, sandbox otherwise) and docker-compose passes it to the wordpress
-container. A bare `docker compose up -d` does not, which leaves that variable
-empty in the container. That is harmless on localhost, but check it with
+When `.env` does not set it, `make run` exports `TWO_API_BASE_URL` (staging
+for an `@two.inc` gcloud account, sandbox otherwise) and docker-compose passes
+it to the wordpress container; a value in `.env` wins. A bare
+`docker compose up -d` with no value in `.env` does not, which leaves that
+variable empty in the container. That is harmless on localhost, but check it with
 `docker compose exec -T wordpress env | grep TWO_` before concluding the key is
 wrong.
 
@@ -198,33 +222,21 @@ and environment in the `twoinc_api_key_verdicts` option, which is not cleared by
 `wp transient delete`. A shop upgraded from an earlier build reads the transient
 above until its first answer is recorded there. Other fields save either way.
 
-If you wish to use the staging site,
+To run the shop against the staging merchant the e2e suite uses, render its
+tracked template (CI does the same) and start from a clean stack, since the
+gateway settings JSON is applied at first provision only:
 
 ```bash
-echo WOOCOM_PLUGIN_CONFIG_JSON=docker/config/staging.json >> .env
-cat > docker/config/staging.json <<EOF
-{
-  "enabled": "yes",
-  "title": "Business invoice",
-  "subtitle": "Receive the invoice via PDF and email",
-  "checkout_env": "staging",
-  "clear_options_on_uninstall": "no",
-  "section_api_credentials": "",
-  "api_key": "secret_test_xxx",
-  "section_checkout_options": "",
-  "enable_order_intent": "yes",
-  "add_field_invoice_email": "yes",
-  "add_field_purchase_order_number": "yes",
-  "add_field_project": "yes",
-  "add_field_department": "yes",
-  "show_abt_link": "yes",
-  "section_auto_complete_settings": "",
-  "enable_company_search": "yes",
-  "enable_address_lookup": "yes"
-}
-EOF
-make run
+export MERCHANT_API_KEY=$(gcloud secrets versions access latest --secret=STAGING_SHOP_MERCHANT_API_KEY_GB --project=two-beta)
+sed "s|\${MERCHANT_API_KEY}|${MERCHANT_API_KEY}|g" \
+  docker/config/staging-demostoregb.json.tpl > docker/config/staging-demostoregb.json
+echo WOOCOM_PLUGIN_CONFIG_JSON=docker/config/staging-demostoregb.json >> .env
+echo TWO_INTERNAL_ENVIRONMENTS=1 >> .env   # offers Staging in the admin Environment field
+make clean && make run
 ```
+
+The rendered file holds a live key; `docker/config/*` is gitignored apart from
+`local.json.tpl`, so keep it that way.
 
 ## E2E tests
 
@@ -307,10 +319,15 @@ will test today.
 
 ```bash
 # The compose default seeds the LOCAL dev config; e2e runs against the
-# staging shop, so pin the staging config first (CI does the same):
+# staging shop, so render and pin the staging config first (CI does the same):
+export MERCHANT_API_KEY=$(gcloud secrets versions access latest --secret=STAGING_SHOP_MERCHANT_API_KEY_GB --project=two-beta)
+sed "s|\${MERCHANT_API_KEY}|${MERCHANT_API_KEY}|g" \
+  docker/config/staging-demostoregb.json.tpl > docker/config/staging-demostoregb.json
 echo WOOCOM_PLUGIN_CONFIG_JSON=docker/config/staging-demostoregb.json > .env
 # Company search and lookup go to the e2e fake, as in CI (see below):
 echo TWO_E2E_FAKE_COMPANY_SEARCH=1 >> .env
+# The seeded config stores staging; this offers Staging in the admin, as in CI:
+echo TWO_INTERNAL_ENVIRONMENTS=1 >> .env
 docker compose up -d
 # wait ~90s for wpcli bootstrap to finish (installs WooCommerce, creates products, activates plugin).
 # An existing stack keeps its gateway settings: run `make clean` first so the staging config is applied
@@ -343,14 +360,20 @@ export MERCHANT_API_KEY=$(python3 -c "import json; print(json.load(open('docker/
 
 ### Tests
 
-| Test                               | What it does                                                                                                                                                           |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `order-flow.spec.ts`               | Place order → verify CONFIRMED → fulfil via WP admin → verify FULFILLED → refund → verify REFUNDED                                                                     |
-| `cancel-order.spec.ts`             | Place order → cancel via WP admin → verify CANCELLED                                                                                                                   |
-| `max-limit.spec.ts`                | Add "Expensive Product" → expect rejection on checkout                                                                                                                 |
-| `sole-trader-availability.spec.ts` | Sole-trader chooser appears only where the registry supports it (GB yes, NO no)                                                                                        |
-| `checkout-renderer.spec.ts`        | `/checkout/` renders the configured renderer and only it, and offers Two there                                                                                         |
-| `pending-recovery.spec.ts`         | A buyer who verifies but never returns: the scheduled check and the admin order action confirm it; an order Two cancelled is cancelled here without a cancel sent back |
+| Test                                 | What it does                                                                                                                                                           |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `order-flow.spec.ts`                 | Place order → verify CONFIRMED → fulfil via WP admin → verify FULFILLED → refund → verify REFUNDED                                                                     |
+| `cancel-order.spec.ts`               | Place order → cancel via WP admin → verify CANCELLED                                                                                                                   |
+| `max-limit.spec.ts`                  | Add "Expensive Product" → expect rejection on checkout                                                                                                                 |
+| `sole-trader-availability.spec.ts`   | Sole-trader chooser appears only where the registry supports it (GB yes, NO no)                                                                                        |
+| `checkout-renderer.spec.ts`          | `/checkout/` renders the configured renderer and only it, and offers Two there                                                                                         |
+| `pending-recovery.spec.ts`           | A buyer who verifies but never returns: the scheduled check and the admin order action confirm it; an order Two cancelled is cancelled here without a cancel sent back |
+| `company-country-switch.spec.ts`     | Switching the buyer's country after picking a company drops that company before any availability check is sent                                                         |
+| `gift-card.spec.ts`                  | An order part paid by a gift card is sent, updated and refunded with the card as prepaid; a card covering the whole order leaves Two unoffered                         |
+| `invoice-amounts-validation.spec.ts` | Canary: Two's staging API refuses an order whose lines do not add up to its totals                                                                                     |
+| `order-postprocessing.spec.ts`       | The order intent built from real carts, and subscribers to the order postprocessing hook                                                                               |
+| `refund-tax-subtotals.spec.ts`       | A refund with a tax rate refunding nothing sends its zero subtotal and is accepted                                                                                     |
+| `refund-unpaired-lines.spec.ts`      | Admin refund lines with only a net or only a tax amount are refused by name and no refund is created                                                                   |
 
 ### Clean restart
 
@@ -1186,17 +1209,25 @@ queued Action Scheduler action, never inline in the request that builds the
 gateway. When the account default is not among the terms Two offers, nothing is
 ticked and a warning is logged once per change.
 
-## Post installation optional steps
+## Runbook
 
-Once Wordpress has been set up, a recommended plugin theme to install is:
+Failure modes the code handles, and what to do about each. Every message below
+goes to the WooCommerce log under the `twoinc-payment-gateway` source
+(WooCommerce > Status > Logs).
 
-- Elementor, select an e-commerce template
-  WooCommerce then needs to be installed as a plugin
-  Other recommended WooCommerce plugins are:
-- WooCommerce Cart Abdandonment Recovery
-- WooCommerce Shipping & Tax
+| Symptom                                                           | Cause in the code                                                                                                                                                                 | What to do                                                                                                                                                                                                                           |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Local shop is up but offers no Two payment method                 | Stale Docker Desktop bind mount (the plugin directory is empty in the container)                                                                                                  | `docker compose up -d --force-recreate`; see "The shop is up but serves no Two payment method"                                                                                                                                       |
+| Two withheld for up to five minutes after fixing a key            | Cached key verdict in the `twoinc_api_key_status_<hash>` transient                                                                                                                | `wp transient delete --all`; see "Clearing a cached API-key verdict"                                                                                                                                                                 |
+| Payment terms, minimums or buyer countries look out of date       | The merchant record refreshes on a key or environment save, on the nightly WP-Cron event `twoinc_merchant_record_refresh`, and on demand; a failed fetch keeps the last good copy | Press "Refresh merchant profile" under Diagnostics in the gateway settings; the Payment Terms field states the recorded failure cause                                                                                                |
+| Orders a buyer verified stay Pending payment                      | The Action Scheduler action `twoinc_check_pending_orders` runs every 15 minutes, off site traffic                                                                                 | Check it under WooCommerce > Status > Scheduled Actions, use **Check status with Two** in the order's actions box, and on a low-traffic shop run WP-Cron from a system cron; see "Orders the buyer verified but never returned from" |
+| Two withheld for a basket in a currency other than the merchant's | No exchange rate could be read; rates refresh through the Action Scheduler action `twoinc_fx_refresh` every six hours, and a stale table is fetched again on demand               | Check that action under Scheduled Actions and the log for the failed fetch                                                                                                                                                           |
+| Orders refused at create with no term offered                     | No ticked payment term is one the merchant account offers                                                                                                                         | Tick a term under Payment terms; see "Payment terms offered at checkout"                                                                                                                                                             |
 
-## Missing Functionality
+The hook names above carry the `twoinc` prefix of the shipped brand; a brand
+overlay uses its own `meta_prefix` from `brands/<code>.php`.
 
-- Webhooks (merchant dashboard -> woocommerce)
-- Orders are stored in `wp_posts` and `wp_postmeta` (also some stuff in `wp_woocommerce_order_*` (`update_post_*` function in PHP)
+## Missing functionality
+
+- Webhooks from Two to the shop. Order state is read from Two instead, by the
+  pending-order check above.

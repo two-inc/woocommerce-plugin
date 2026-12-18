@@ -177,6 +177,21 @@ if (!class_exists('WC_Twoinc_Api_Proxy')) {
                 wp_send_json_error('Buyer country not supported');
                 return;
             }
+            // A number that cannot be one is refused, not relayed (TWO-27751). An
+            // empty one passes: the sole-trader flow sends that while it decides.
+            // The browser caches the 400 as a decline for this exact body, which
+            // is right: that body is always refused.
+            $org_number = is_array($company) && is_scalar($company['organization_number'] ?? null)
+                ? trim((string) $company['organization_number'])
+                : '';
+            $org_name = is_array($company) && is_scalar($company['company_name'] ?? null)
+                ? (string) $company['company_name']
+                : '';
+            if ($org_number !== '' && !WC_Twoinc_Helper::is_usable_org_number_candidate($org_number, $org_name)) {
+                self::log_refusal('order intent', 'organization_number is not a company number');
+                wp_send_json_error('Invalid company number', 400);
+                return;
+            }
             // The term chip posted with the intent, so the cart's surcharge fee can read it this request.
             $posted_term = (int) ($_POST[WC_Twoinc_Payment_Terms::TERM_FIELD] ?? 0);
             WC_Twoinc_Payment_Terms::hold_term_for_request($gateway, $posted_term);

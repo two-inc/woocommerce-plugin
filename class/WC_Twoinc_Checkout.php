@@ -574,6 +574,10 @@ if (!class_exists('WC_Twoinc_Checkout')) {
          */
         public static function remember_captured_company($company_id, $company_name, $country = '')
         {
+            // Never replay a number that cannot be one (TWO-27751).
+            if (!WC_Twoinc_Helper::is_usable_org_number_candidate($company_id, $company_name)) {
+                $company_id = '';
+            }
             if ((string) $company_id === '' && (string) $company_name === '') {
                 self::forget_captured_company();
                 return;
@@ -861,8 +865,12 @@ if (!class_exists('WC_Twoinc_Checkout')) {
 
             $user_id = wp_get_current_user()->ID;
             if ($user_id) {
-                $properties['company_id'] = get_user_meta($user_id, WC_Twoinc_Brand::prefixed_name('company_id'), true);
                 $properties['billing_company'] = get_user_meta($user_id, WC_Twoinc_Brand::prefixed_name('billing_company'), true);
+                // The profile field is free text, so it may hold the company name rather than a number (TWO-27751).
+                $profile_company_id = get_user_meta($user_id, WC_Twoinc_Brand::prefixed_name('company_id'), true);
+                $properties['company_id'] = WC_Twoinc_Helper::is_usable_org_number_candidate($profile_company_id, $properties['billing_company'])
+                    ? $profile_company_id
+                    : '';
                 // The profile records no country for the merchant-set company, so it is
                 // taken as belonging to the buyer's own saved billing country (TWO-26286).
                 $properties['company_country'] = self::country_code(get_user_meta($user_id, 'billing_country', true));
