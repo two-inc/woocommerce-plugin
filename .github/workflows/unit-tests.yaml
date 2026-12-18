@@ -31,6 +31,7 @@ jobs:
         run: |
           set -o pipefail
           php=$(bash dev/support-matrix.sh --php-unit)
+          jq -e '[.[] | select(. == "7.4")] | length == 1' <<<"$php" >/dev/null
           echo "PHP minors: $php"
           echo "php=$php" >> "$GITHUB_OUTPUT"
 
@@ -51,7 +52,10 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: shivammathur/setup-php@v2
+        id: setup
         with:
+          # Keep the tool pins in sync with the committed baselines.
+          tools: ${{ matrix.php-version == '7.4' && 'phpcs:4.0.1, phpstan:2.2.5' || '' }}
           php-version: ${{ matrix.php-version }}
           coverage: none
 
@@ -67,6 +71,28 @@ jobs:
 
       - name: Run unit tests
         run: php tests/unit/run.php
+
+      - name: Run phpcs
+        if: ${{ !cancelled() && matrix.php-version == '7.4' && steps.setup.outcome == 'success' }}
+        run: phpcs
+
+      # No Composer, so the WordPress/WooCommerce API stubs are fetched
+      # fresh rather than committed (large, third-party, would go stale).
+      # phpstan.neon references them via scanFiles at this path.
+      # Pinned to a commit SHA (not `master`) so stub content — and thus
+      # what phpstan-baseline.neon reflects — only changes when we
+      # deliberately bump these SHAs and regenerate the baseline.
+      - name: Download WordPress/WooCommerce stubs
+        id: stubs
+        if: ${{ !cancelled() && matrix.php-version == '7.4' && steps.setup.outcome == 'success' }}
+        run: |
+          mkdir -p dev/stubs
+          curl -sSfL --retry 3 --retry-connrefused --max-time 30 https://raw.githubusercontent.com/php-stubs/wordpress-stubs/04ebb2e841429038322c92043154a0ff5641e3c9/wordpress-stubs.php -o dev/stubs/wordpress-stubs.php
+          curl -sSfL --retry 3 --retry-connrefused --max-time 30 https://raw.githubusercontent.com/php-stubs/woocommerce-stubs/8e52e5bfbcd0f5cb65a8bec696761867e3096ab7/woocommerce-stubs.php -o dev/stubs/woocommerce-stubs.php
+
+      - name: Run phpstan
+        if: ${{ !cancelled() && matrix.php-version == '7.4' && steps.setup.outcome == 'success' && steps.stubs.outcome == 'success' }}
+        run: phpstan analyse --no-progress --memory-limit=4G
 
   jest:
     name: Jest (Node 20)
