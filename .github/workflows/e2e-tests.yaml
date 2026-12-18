@@ -2,15 +2,16 @@ name: Tests
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 permissions:
   contents: read
   id-token: write
 
+# Title and body edits must not cancel a running suite.
 concurrency:
-  group: e2e-tests-${{ github.ref_name }}
+  group: e2e-tests-${{ github.event.action == 'edited' && !github.event.changes.base && github.run_id || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -28,20 +29,55 @@ jobs:
   # declare that PHP, the leg runs non-blocking with a warning and a summary row.
   discover:
     name: Discover the support matrix
+    if: github.event.action != 'edited' || github.event.changes.base != null
     runs-on: ${{ vars.RUNNER_STANDARD }}
     timeout-minutes: 10
     outputs:
+      skip: ${{ steps.paths.outputs.skip }}
       legs: ${{ steps.gen.outputs.legs }}
     steps:
       - uses: actions/checkout@v7
 
+        with:
+          fetch-depth: 0
+
+      - name: Check for documentation or test changes only
+        id: paths
+        if: github.event_name == 'pull_request' && github.base_ref == 'staging'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Only skip for a unique merge base and a non-empty, complete diff.
+          # Disable rename detection so moving code into docs still runs e2e.
+          if ancestor=$(git merge-base --all "$BASE" "$HEAD_SHA") &&
+             [[ -n "$ancestor" && "$ancestor" != *$'\n'* ]] &&
+             git diff --no-renames --quiet "$ancestor" "$HEAD_SHA" -- . \
+               ':(exclude,top,glob)*.md' ':(exclude,top)CODEOWNERS' \
+               ':(exclude,top)docs/**' ':(exclude,top)tests/unit/**' ':(exclude,top)tests/js/**' &&
+             changes=$(git diff --no-renames --name-only "$ancestor" "$HEAD_SHA") &&
+             [[ -n "$changes" ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Only documentation, CODEOWNERS or unit/JS tests changed. No e2e legs." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Classify every combination in the support window
+        if: steps.paths.outputs.skip != 'true'
+        env:
+          FEATURE: ${{ github.event_name == 'pull_request' && github.base_ref == 'staging' }}
         id: gen
         run: |
           set -o pipefail
           all=$(bash dev/support-matrix.sh --emit-all)
           combos=$(jq -c '.e2e' <<<"$all")
           skips=$(jq -c '.skips' <<<"$all")
+          deferred='[]'
+          if [[ "$FEATURE" == true ]]; then
+            deferred=$(jq -c '[.[] | select(.renderers | length == 1)]' <<<"$combos")
+            combos=$(jq -ce '[.[] | select(.renderers | length != 1)] |
+              if length == 2 and all(.[]; (.renderers | sort) == ["blocks","classic"])
+              then . else error("Expected newest and floor stacks with both checkouts") end' <<<"$combos")
+          fi
           legs=$(jq -c '[.[] | . as $c | .renderers[] | {combo: ($c | del(.renderers)), renderer: .}]' <<<"$combos")
           echo "legs=$legs" >> "$GITHUB_OUTPUT"
           echo "Runnable combinations:"
@@ -55,6 +91,7 @@ jobs:
             echo "|---|---|---|---|---|---|"
             jq -r '.[] | select(.provisional | not) | "| \(.wordpress) | \(.woocommerce) | \(.php) | \(.renderers | join(", ")) | ✅ tested | |"' <<<"$combos"
             jq -r '.[] | select(.provisional) | "| \(.wordpress) | \(.woocommerce) | \(.php) | \(.renderers | join(", ")) | ⚠️ tested, non-blocking | \(.provisional_reason) |"' <<<"$combos"
+            jq -r '.[] | "| \(.wordpress) | \(.woocommerce) | \(.php) | \(.renderers | join(", ")) | Deferred to release PR | |"' <<<"$deferred"
             jq -r '.[] | "| \(.wordpress) | \(.woocommerce) | \(.php) | | 🚫 NOT run | \(.reason) |"' <<<"$skips"
           } >> "$GITHUB_STEP_SUMMARY"
           jq -r '.[] | select(.provisional) | "::warning title=Combination tested non-blocking::WordPress \(.wordpress) / WooCommerce \(.woocommerce) / PHP \(.php): \(.provisional_reason)"' <<<"$combos"
@@ -67,6 +104,7 @@ jobs:
   e2e-tests:
     name: e2e (WP ${{ matrix.combo.wordpress }}, WC ${{ matrix.combo.woocommerce }}, PHP ${{ matrix.combo.php }}, ${{ matrix.renderer }})
     needs: discover
+    if: needs.discover.outputs.skip != 'true'
     runs-on: ${{ vars.RUNNER_STANDARD }}
     # A PHP minor the WordPress series does not declare is exercised but
     # cannot block (see dev/support-matrix.sh).
