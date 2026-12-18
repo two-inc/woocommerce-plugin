@@ -1,0 +1,69 @@
+name: Auto-PR
+
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+
+# Finish the check and create together before another push can start.
+concurrency:
+  group: auto-pr-staging-to-main
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pull-requests: read
+  id-token: write
+
+jobs:
+  staging-to-main:
+    name: staging → main
+    if: github.ref == 'refs/heads/staging' && github.repository == 'two-inc/woocommerce-plugin'
+    runs-on: ${{ vars.RUNNER_STANDARD }}
+    env:
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Check for an existing release PR and changed files
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          existing=$(gh api "repos/$REPO/pulls?state=open&base=main&head=two-inc:staging" --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            echo "Release PR #$existing is already open."
+            exit 0
+          fi
+
+          changed=$(gh api "repos/$REPO/compare/main...staging" --jq '.files | length')
+          if [ "$changed" = 0 ]; then
+            echo "No changes to release."
+            exit 0
+          fi
+          version=$(gh api -H 'Accept: application/vnd.github.raw+json' "repos/$REPO/contents/bumpver.toml?ref=staging" |
+            sed -n 's/^[[:space:]]*current_version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[[:alnum:]]+)?$ ]] || exit 1
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "create=true" >> "$GITHUB_OUTPUT"
+
+      # Only the App opens the PR so downstream CI runs.
+      - name: Mint GitHub App token
+        if: steps.check.outputs.create == 'true'
+        id: app-token
+        uses: two-inc/actions-public/app-token@main
+        with:
+          client-id: ${{ vars.TWO_INC_APP_CLIENT_ID }}
+          permission-pull-requests: write
+          repositories: ${{ github.event.repository.name }}
+
+      - name: Open release PR
+        if: steps.check.outputs.create == 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          gh api "repos/$REPO/pulls" \
+            -f base=main -f head=staging \
+            -f title="Release $VERSION" \
+            -f body='This release PR updates automatically as changes land on staging. Merging it into main starts the release process.' \
+            --jq '.html_url'

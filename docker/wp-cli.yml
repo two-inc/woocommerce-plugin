@@ -1,0 +1,9 @@
+# Global WP-CLI config for the wpcli container, via WP_CLI_CONFIG_PATH (TWO-27631).
+#
+# WP-CLI 3.0 changed the default context from "cli" to "auto", which loads
+# WordPress as admin for `wp plugin` and `wp theme` and so fires admin_init.
+# After WooCommerce is activated, its admin_init hook redirects to the setup
+# wizard and exits, so `wp plugin activate tillit-payment-gateway` ended with
+# status 0 and activated nothing. "cli" is the context every earlier WP-CLI
+# ran these commands in.
+context: cli
