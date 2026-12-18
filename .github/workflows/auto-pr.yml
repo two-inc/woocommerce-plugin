@@ -40,6 +40,10 @@ jobs:
             echo "No changes to release."
             exit 0
           fi
+          version=$(gh api -H 'Accept: application/vnd.github.raw+json' "repos/$REPO/contents/bumpver.toml?ref=staging" |
+            sed -n 's/^[[:space:]]*current_version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[[:alnum:]]+)?$ ]] || exit 1
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "create=true" >> "$GITHUB_OUTPUT"
 
       # Only the App opens the PR so downstream CI runs.
@@ -54,10 +58,11 @@ jobs:
       - name: Open release PR
         if: steps.check.outputs.create == 'true'
         env:
+          VERSION: ${{ steps.check.outputs.version }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           gh api "repos/$REPO/pulls" \
             -f base=main -f head=staging \
-            -f title='chore: sync staging → main' \
+            -f title="Release $VERSION" \
             -f body='This release PR updates automatically as changes land on staging. Merging it into main starts the release process.' \
             --jq '.html_url'
