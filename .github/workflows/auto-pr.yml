@@ -53,6 +53,7 @@ jobs:
         uses: two-inc/actions-public/app-token@main
         with:
           client-id: ${{ vars.TWO_INC_APP_CLIENT_ID }}
+          permission-pull-requests: write
           repositories: ${{ github.event.repository.name }}
 
       - name: Open release PR
