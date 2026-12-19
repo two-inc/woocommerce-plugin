@@ -204,8 +204,8 @@ builds it the way `deploy.yaml` does and fails on any top-level entry
   `make test-js` (Jest, Node 20+), `make phpcs`, `make phpstan`, and
   `pre-commit run --all-files` (prettier and php-lint). The Playwright e2e
   suite needs staging secrets; see README "E2E tests".
-- CI on a PR: Unit tests (PHP per supported minor, plus Jest), Static analysis
-  (phpcs, phpstan, catalogue check), Style (pre-commit), Tests (e2e matrix),
+- CI on a PR: Unit tests (PHP per supported minor, phpcs and phpstan on 7.4,
+  plus Jest), Static analysis (catalogue check), Style (pre-commit), Tests (e2e matrix),
   Upgrade smoke, Makefile parity (when the Makefile or the dev scripts it calls
   change), Environment parity, Artefact allowlist,
   Version preview and Version bump, and Deploy's php-lint on PRs into `main`.

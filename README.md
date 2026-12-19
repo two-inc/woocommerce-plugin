@@ -254,7 +254,7 @@ Nothing in CI lists versions by hand. `dev/support-matrix.sh` reads them from
 upstream on every run, and its header states the policy and sources:
 
 - **PHP**: every minor php.net still supports (active or security support).
-  The unit tests, a lint of every shipped PHP file, phpcs and phpstan also run
+  Unit tests and linting of every shipped PHP file also run
   on each older minor down to the plugin's declared floor (`Requires PHP` in
   `readme.txt`). Their discovery reads only php.net and `readme.txt`.
 - **WordPress and WooCommerce**: WooCommerce's published L-1 policy, the
@@ -262,7 +262,13 @@ upstream on every run, and its header states the policy and sources:
   plugin's declared minimums (`Requires at least` in `readme.txt`,
   `WC requires at least` in the plugin header).
 
-The e2e suite changes one factor at a time from the newest stack: the newest
+The PHP 7.4 unit job also runs phpcs and phpstan once per PR.
+PRs into staging run both checkouts on the newest stack and the floors.
+Discovery skips e2e for changes confined to root Markdown files, CODEOWNERS,
+docs/, tests/unit/ and tests/js/. PRs into main and manual runs always use
+the full matrix.
+
+The full e2e suite changes one factor at a time from the newest stack: the newest
 WordPress and WooCommerce with the newest PHP that WordPress declares, on the
 classic and the blocks checkout; then, with the blocks checkout and the other two at their newest,
 each other WooCommerce series in the window, each other supported PHP minor
