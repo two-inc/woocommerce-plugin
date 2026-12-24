@@ -21,14 +21,22 @@ if ! wp option get "$OPTION_KEY" >/dev/null 2>&1; then
         <"/opt/tillit-payment-gateway/$SEED"
 fi
 
+# A configured TWO_API_BASE_URL stores production, and the override host then
+# decides the environment; overrides are honoured only on a local or
+# development WP_ENVIRONMENT_TYPE (TWO-27109). Without one the seeded sandbox
+# stands.
+if [ -n "$TWO_API_BASE_URL" ]; then
+    wp option patch update "$OPTION_KEY" checkout_env production
+fi
+
 if [ -n "$TWO_API_KEY" ]; then
     wp option patch update "$OPTION_KEY" api_key "$TWO_API_KEY"
 fi
 
 # TWO_API_BASE_URL is no longer written into a wp option (TWO-25386 removed
 # the merchant-facing test_checkout_host admin field entirely). It is passed
-# straight through docker-compose as the TWOINC_DEV_API_HOST env var on the
-# `wordpress` service instead — see docker-compose.yaml and
+# straight through docker-compose as the TWO_API_BASE_URL env var on the
+# `wordpress` service instead; see docker-compose.yaml and
 # WC_Twoinc_Helper::get_effective_environment_mode().
 
-echo "Configured $OPTION_KEY (API host env var TWOINC_DEV_API_HOST: ${TWO_API_BASE_URL:-unset})"
+echo "Configured $OPTION_KEY (API host env var TWO_API_BASE_URL: ${TWO_API_BASE_URL:-unset})"
