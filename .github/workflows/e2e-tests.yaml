@@ -31,7 +31,7 @@ jobs:
     name: Discover the support matrix
     if: github.event.action != 'edited' || github.event.changes.base != null
     runs-on: ${{ vars.RUNNER_STANDARD }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     outputs:
       skip: ${{ steps.paths.outputs.skip }}
       legs: ${{ steps.gen.outputs.legs }}
@@ -100,6 +100,34 @@ jobs:
             echo "::error::e2e: no runnable combination in the support window"
             exit 1
           fi
+
+      # Once per run, before any leg starts (PLAT-3299): dev/wake-staging.sh's
+      # header says what it wakes and why it only ever warns. It runs in this
+      # job, which every leg already waits for, so it needs no second runner.
+      # continue-on-error on each step: a failed wake-up must not stop the legs.
+      - name: Authenticate to Google Cloud
+        if: steps.paths.outputs.skip != 'true'
+        id: wake-auth
+        continue-on-error: true
+        uses: google-github-actions/auth@v3
+        with:
+          service_account: gha-woocommerce-plugin-e2e@two-beta.iam.gserviceaccount.com
+          workload_identity_provider: ${{ vars.WORKLOAD_IDENTITY_PROVIDER_PREFIX_TWO_BETA }}/${{ github.event.repository.name }}
+
+      - name: Set up Google Cloud SDK
+        if: steps.wake-auth.outcome == 'success'
+        id: wake-gcloud
+        continue-on-error: true
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Wake Two staging
+        if: steps.wake-gcloud.outcome == 'success'
+        continue-on-error: true
+        run: |
+          MERCHANT_API_KEY=$(gcloud secrets versions access latest --secret="STAGING_SHOP_MERCHANT_API_KEY_GB" --project=two-beta)
+          echo "::add-mask::$MERCHANT_API_KEY"
+          export MERCHANT_API_KEY
+          bash dev/wake-staging.sh
 
   e2e-tests:
     name: e2e (WP ${{ matrix.combo.wordpress }}, WC ${{ matrix.combo.woocommerce }}, PHP ${{ matrix.combo.php }}, ${{ matrix.renderer }})
@@ -485,3 +513,21 @@ jobs:
         run: |
           docker compose down -v
           docker image rm -f "$COMPOSE_PROJECT_NAME-wordpress"
+
+      # continue-on-error keeps the run green when this leg fails, and the
+      # table discovery wrote says only that it was going to run. always(), not
+      # failure(), so a leg that hit timeout-minutes is reported too. Last, so
+      # it sees every other step's result.
+      - name: Report a non-blocking leg that did not pass
+        if: always() && matrix.combo.provisional && job.status != 'success'
+        env:
+          LEG: WordPress ${{ matrix.combo.wordpress }} / WooCommerce ${{ matrix.combo.woocommerce }} / PHP ${{ matrix.combo.php }}, ${{ matrix.renderer }} checkout
+          REASON: ${{ matrix.combo.provisional_reason }}
+          STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "## ⚠️ Non-blocking e2e leg did not pass"
+            echo ""
+            echo "$LEG: **$STATUS**. $REASON."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning title=Non-blocking e2e leg did not pass::$LEG: $STATUS. $REASON."

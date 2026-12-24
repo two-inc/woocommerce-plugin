@@ -1,13 +1,15 @@
 import { type Page, expect } from "@playwright/test";
 
-import { ADMIN_PASSWORD, ADMIN_URL, ADMIN_USER } from "../config.js";
+import { ADMIN_PASSWORD, ADMIN_URL, ADMIN_USER, LONG_TIMEOUT } from "../config.js";
 
 export async function login(page: Page) {
   await page.goto(`${ADMIN_URL}/`);
   await page.locator("#user_login").fill(ADMIN_USER);
   await page.locator("#user_pass").fill(ADMIN_PASSWORD);
   await page.locator("#wp-submit").click();
-  await page.waitForLoadState("load");
+  // The login page is itself loaded, so a load state can be met before the login
+  // answers. The admin menu is on every admin page and never on the login page.
+  await page.locator("#adminmenu").waitFor({ state: "attached", timeout: LONG_TIMEOUT });
 }
 
 export async function navigateToOrders(page: Page) {

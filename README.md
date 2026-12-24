@@ -285,6 +285,10 @@ maintained `wordpress:php<minor>-apache` runtime with the WordPress core under
 test), installs and provisions the shop with `wordpress:cli-php<minor>`, and
 warns if either runs a PHP behind php.net's newest patch
 (`dev/check-php-patch.sh`).
+A non-blocking leg that does not pass adds its result to the run summary, with a
+warning. Before the legs start, `dev/wake-staging.sh` asks Two staging for one
+order intent (a credit check, not an order) and waits up to 5 minutes for a
+quick answer, because staging shuts part of itself down when idle.
 PHP notices go to the shop's debug log rather than the page; one from this
 plugin's code fails the leg. Run `bash dev/support-matrix.sh` to see what CI
 will test today.
